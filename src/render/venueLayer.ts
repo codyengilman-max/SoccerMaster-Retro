@@ -94,7 +94,15 @@ export function groundMesh(L: PitchLayout, length: number, width: number, nx = M
 }
 
 type PropView = { readonly p: PropPlacement; readonly meta: PropMeta; readonly key: string; img?: Phaser.GameObjects.Image };
-type ActorView = SidelineActor & { readonly p: ActorPlacement; readonly key: string; readonly spec: ClipSpec; spr?: Phaser.GameObjects.Sprite };
+type ActorView = SidelineActor & {
+  readonly p: ActorPlacement;
+  readonly key: string;
+  readonly spec: ClipSpec;
+  spr?: Phaser.GameObjects.Sprite;
+  smr13Key?: 'smr13:nearMiss' | 'smr13:decision';
+  smr13Start?: number;
+  smr13Until?: number;
+};
 
 /** One venue's grass material, world-anchored props and sideline people for a regular match (WebGL; flat grass otherwise). */
 export class VenueLayer {
@@ -238,6 +246,19 @@ export class VenueLayer {
       const k = depthScaleAt(L, sp.y);
       const h = bodyH * ADULT_HEIGHT * k;
       const vis = onScreen(sp.x, sp.y, h);
+      if (a.smr13Key && a.smr13Until && a.smr13Start !== undefined) {
+        if (this.clock < a.smr13Until && this.scene.textures.exists(a.smr13Key)) {
+          const fr = Math.min(8, Math.max(0, Math.floor(((this.clock - a.smr13Start) / 1000) * 7)));
+          if (a.spr.anims.isPlaying) a.spr.anims.stop();
+          a.spr.setTexture(a.smr13Key, fr).setOrigin(0.5, 0.9375).setScale(h / 100).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setVisible(vis);
+          continue;
+        }
+        delete a.smr13Key;
+        delete a.smr13Start;
+        delete a.smr13Until;
+        a.spr.setTexture(a.key, a.spec.clips[this.idleOf(a)]?.frames[0]).setOrigin(a.spec.anchorPx[0] / a.spec.cell[0], a.spec.anchorPx[1] / a.spec.cell[1]);
+        if (this.scene.anims.exists(this.animKey(a, this.idleOf(a)))) a.spr.play(this.animKey(a, this.idleOf(a)));
+      }
       a.spr.setScale(h / a.spec.neutralBodyHeight).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setVisible(vis);
       if (!vis && a.spr.anims.isPlaying) a.spr.anims.pause();
       else if (vis && a.spr.anims.isPaused) a.spr.anims.resume();
@@ -260,6 +281,26 @@ export class VenueLayer {
 
   react(event: ReactionEvent): void {
     this.reactions.onEvent(event, this.actors, this.clock);
+  }
+
+  /** Temporarily replace one seated parent with SMR13 nearMiss without duplicating people or chairs. */
+  reactNearMiss(): void {
+    if (!this.scene.textures.exists('smr13:nearMiss')) return;
+    const seated = this.actors.find((a) => a.seated && a.spr && !a.smr13Until);
+    if (!seated) return;
+    seated.smr13Key = 'smr13:nearMiss';
+    seated.smr13Start = this.clock;
+    seated.smr13Until = this.clock + (9 / 7) * 1000;
+  }
+
+  /** Temporarily replace Coach Code with SMR13 decision protest on foul/offside without duplicating Coach Code. */
+  reactDecision(): void {
+    if (!this.scene.textures.exists('smr13:decision')) return;
+    const coach = this.actors.find((a) => a.p.character === 'coach_code' && a.spr && !a.smr13Until);
+    if (!coach) return;
+    coach.smr13Key = 'smr13:decision';
+    coach.smr13Start = this.clock;
+    coach.smr13Until = this.clock + (9 / 7) * 1000;
   }
 
   /** Test and diagnostics view. */

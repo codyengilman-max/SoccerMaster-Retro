@@ -186,10 +186,16 @@ test('Mom: standing casual portrait, face per line, over an empty backdrop, clea
   const car = await stage(page, 'S1_PRO_DEPART', 'v2n20');
   expect(car.art!.cast).toEqual([]);
   expect(((await diagnostics(page)).textureKeys as readonly string[]).includes('art-v1:mom-neutral')).toBe(false);
-  // Week 2 home (owner rewrite): Mom appears only while she speaks, and only once.
+  // Week 2, 4, 9 home scenes: MomOutfits overlays (weekend, blazer, sideline) appear only once while she speaks.
   await stage(page, 'S1_W02_H', 'v3n4');
   await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'home loaded');
-  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom3-casual-confident']);
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom weekend shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-weekend']);
+  await stage(page, 'S1_W04_H', 'v3n4');
+  await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'blazer loaded');
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom blazer shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-blazer']);
+  await stage(page, 'S1_W09_H', 'v3n5');
+  await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'sideline loaded');
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom sideline shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-sideline']);
   expect(errors).toEqual([]);
 });
 

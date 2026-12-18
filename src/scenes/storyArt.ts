@@ -3,6 +3,7 @@ import { BACKDROP_FOCUS, CAST_IN_BACKDROP, PREFETCH_ORDER, SPEAKER_ROLE, artAsse
 import { isCast03Enabled } from '../render/art/cast03Flag';
 import { phoneAsset, phoneRoles, phoneStage } from '../render/art/phonePoses';
 import { momPortrait, momSceneAssets } from '../render/art/momPortraits';
+import { MOM_OUTFIT_CELL, isMomOutfitAssetId, momOutfitAssetId, momOutfitUrl, momWardrobeForScene } from '../render/art/momOutfits';
 import {
   STORY06_MARGIN_COLOR,
   feedPanelRect,
@@ -176,7 +177,10 @@ export class StoryArt {
   private wanted(v: SceneVisual | null = this.visual): string[] {
     if (!v) return [];
     const cast = v.presentation === 'cutscene' ? v.cast : [];
-    const mom = cast.some((c) => c.role === 'caregiver') ? momSceneAssets(v.sceneId).filter(isAllowedAsset) : [];
+    const hasCaregiver = cast.some((c) => c.role === 'caregiver');
+    const mom = hasCaregiver ? momSceneAssets(v.sceneId).filter(isAllowedAsset) : [];
+    const momOutfit = hasCaregiver && isCast03Enabled() ? momWardrobeForScene(v.sceneId) : null;
+    if (momOutfit) mom.push(momOutfitAssetId(momOutfit));
     const look = cast.find((c) => c.role === 'player')?.visualId;
     const phones = phoneRoles(v.sceneId).map((r) => phoneAsset(r, look === 'boy' || look === 'girl' ? look : null)).filter((x): x is string => x !== null && isAllowedAsset(x));
     return [...new Set([v.backgroundAssetId, ...cast.map((c) => c.assetId), ...mom, ...phones])].filter((x): x is string => x !== null);
@@ -213,7 +217,7 @@ export class StoryArt {
     let queued = false;
     for (const id of want) {
       const key = artTextureKey(id);
-      const url = artUrl(id);
+      const url = isMomOutfitAssetId(id) ? momOutfitUrl(id) : artUrl(id);
       if (this.scene.textures.exists(key) || this.failed.has(key)) continue;
       if (!url) {
         this.failed.add(key);
@@ -277,7 +281,12 @@ export class StoryArt {
       return;
     }
     if (s.img || !this.scene.textures.exists(key)) return;
-    s.img = this.scene.add.image(0, 0, key).setOrigin(0.5, 1).setDepth(-1).setName(`story-art-${s.role}`);
+    const isMomCutout = isMomOutfitAssetId(s.assetId);
+    s.img = this.scene.add
+      .image(0, 0, key)
+      .setOrigin(isMomCutout ? MOM_OUTFIT_CELL.originX : 0.5, isMomCutout ? MOM_OUTFIT_CELL.originY : 1)
+      .setDepth(-1)
+      .setName(`story-art-${s.role}`);
     s.placed = false;
     s.state = 'shown';
     if (fadeIn && !this.reducedMotion) {
@@ -292,12 +301,18 @@ export class StoryArt {
     for (const s of this.slots) {
       if (!s.base) continue;
       const onPhone = stage?.some((r) => r.role === s.role && r.phone) ?? false;
-      const want = onPhone ? phoneAsset(s.role, f.appearance ?? null) : s.role === 'caregiver' ? momPortrait(this.visual?.sceneId ?? null, f.nodeId ?? null) : s.base;
-      if (!want || want === s.assetId || !isAllowedAsset(want)) continue;
+      const momWardrobe = s.role === 'caregiver' && !onPhone && isCast03Enabled() ? momWardrobeForScene(this.visual?.sceneId ?? null) : null;
+      const want = onPhone
+        ? phoneAsset(s.role, f.appearance ?? null)
+        : s.role === 'caregiver'
+          ? (momWardrobe ? momOutfitAssetId(momWardrobe) : momPortrait(this.visual?.sceneId ?? null, f.nodeId ?? null))
+          : s.base;
+      if (!want || want === s.assetId || (!isMomOutfitAssetId(want) && !isAllowedAsset(want))) continue;
       s.assetId = want;
       const key = artTextureKey(want);
       if (s.img && this.scene.textures.exists(key)) {
-        s.img.setTexture(key);
+        const isMomCutout = isMomOutfitAssetId(want);
+        s.img.setTexture(key).setOrigin(isMomCutout ? MOM_OUTFIT_CELL.originX : 0.5, isMomCutout ? MOM_OUTFIT_CELL.originY : 1);
         s.state = 'shown';
         continue;
       }
@@ -442,7 +457,17 @@ export class StoryArt {
       if (s.img) {
         s.box.setVisible(false);
         s.label.setVisible(false);
-        s.img.setDisplaySize(w, h).setVisible(show).setTint(dim ? 0x9c968c : 0xffffff);
+        const isMomCutout = isMomOutfitAssetId(s.assetId);
+        const sizePortrait = (img: Phaser.GameObjects.Image) => {
+          if (isMomCutout) {
+            const sc = h / MOM_OUTFIT_CELL.visibleHeight;
+            img.setOrigin(MOM_OUTFIT_CELL.originX, MOM_OUTFIT_CELL.originY).setScale(sc, sc);
+          } else {
+            img.setOrigin(0.5, 1).setDisplaySize(w, h);
+          }
+        };
+        sizePortrait(s.img);
+        s.img.setVisible(show).setTint(dim ? 0x9c968c : 0xffffff);
         const ty = bottom - lift;
         if (this.reducedMotion) s.img.setPosition(s.x, ty).setAlpha(alpha);
         else if (entering) {
@@ -457,7 +482,7 @@ export class StoryArt {
         } else if (!this.scene.tweens.isTweening(s.img)) s.img.setPosition(s.x, ty).setAlpha(alpha);
         // Still fading in after a late load: it has never been placed, so position it now (the fade keeps running).
         else if (!s.placed) s.img.setPosition(s.x, ty);
-        else s.img.setDisplaySize(w, h);
+        else sizePortrait(s.img);
         s.placed = true;
       } else {
         // Labelled neutral fallback: never another character's art.
