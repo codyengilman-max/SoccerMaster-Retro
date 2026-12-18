@@ -190,6 +190,7 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
     if (this.introKey) this.load.off(`filecomplete-image-${this.introKey}`);
     this.introImg?.destroy();
     this.introImg = null;
+    if (this.introKey && this.textures.exists(this.introKey)) this.textures.remove(this.introKey);
     this.introKey = null;
   }
 
