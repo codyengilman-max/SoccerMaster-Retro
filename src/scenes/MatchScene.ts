@@ -1125,6 +1125,17 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.stageTeamSituation();
     this.snapCamera();
     this.lastSeq = 0;
+    this.officialAction = null;
+    this.lastShotBy = null;
+    this.lastSaveBy = null;
+    this.lastFoulVictim = null;
+    this.lastVel = {};
+    this.plantTurnAt = {};
+    this.ballSpinDist = 0;
+    this.lastBallPos = { ...this.sim.state.ball.pos };
+    this.stoppageRef = null;
+    this.stoppageAt = this.presentClock;
+    this.smr13?.clearActive();
     this.newCoachSession();
     this.coachOverlay.setSuspended(false);
     this.showPanel(false);
