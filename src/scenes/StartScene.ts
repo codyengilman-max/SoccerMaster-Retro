@@ -212,11 +212,16 @@ export class StartScene extends Phaser.Scene implements InspectableScene {
 
   private async refreshSaveState(): Promise<void> {
     const [storyStore, careerStore] = await Promise.all([StoryStore.open(), CareerStore.open()]);
-    const [ok, career] = await Promise.all([storyStore.hasValidSave(STORY_CAREER_ID), careerStore.load()]);
-    if (!this.sys.isActive() || this.dev) return;
-    this.hasSave = ok;
-    this.hasExistingProgress = ok || career.player !== null;
-    this.storyButton.setDisabled(!ok);
+    try {
+      const [ok, career] = await Promise.all([storyStore.hasValidSave(STORY_CAREER_ID), careerStore.load()]);
+      if (!this.sys.isActive() || this.dev) return;
+      this.hasSave = ok;
+      this.hasExistingProgress = ok || career.player !== null;
+      this.storyButton.setDisabled(!ok);
+    } finally {
+      storyStore.close();
+      careerStore.close();
+    }
   }
 
   private openStory(): void {
