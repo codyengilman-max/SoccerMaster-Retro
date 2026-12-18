@@ -15,7 +15,7 @@ export const STORY06_CUES = {
   science: [5],
   feed: [8, 9, 13, 15],
   tournament: [9, 12],
-  transfer: [10],
+  transfer: [8, 10],
   mom: [12, 16],
   recruit: [15],
   code: [1, 2, 3, 4, 5, 6, 7, 8, 9],

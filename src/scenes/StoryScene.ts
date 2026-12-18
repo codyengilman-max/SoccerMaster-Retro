@@ -1369,7 +1369,7 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
       backdropPlacement: this.xview?.backdrop ?? null,
       week: storyWeek,
       overall: storyOverall,
-      transferred: storyTransferred,
+      transferred: storyTransferred || this.state?.sceneId === 'S1_W08_B',
       feedInfo: {
         club: 'FC Batavia U11',
         caption: feedCaption,
