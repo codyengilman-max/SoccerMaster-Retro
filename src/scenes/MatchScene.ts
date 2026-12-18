@@ -1704,10 +1704,10 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const p = s.players[id];
     const st = s.stoppage;
 
-    // 1. Throw-in taker holds ball via ballPx during set-piece setup until release
+    // 1. Throw-in taker holds ball via ballPx during set-piece setup until actual release
     if (!p.isKeeper && s.setPiece?.kind === 'throwIn' && s.setPiece.taker === id) {
       const age = Math.max(0, s.simTime - s.setPiece.since);
-      return { clip: 'throwIn', age, loop: false, holdLast: true, driveBall: s.ball.owner === id && age < 0.45 };
+      return { clip: 'throwIn', age, loop: false, holdLast: true, driveBall: s.ball.owner === id };
     }
 
     // 2. Keeper holdScan ONLY after an actual secured save while holding the ball
@@ -1749,11 +1749,14 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const recvAge = this.recentEventAge(id, 'received', 0.34);
     if (recvAge !== null) return { clip: 'firstTouch', age: recvAge, loop: false, holdLast: false, driveBall: false };
 
-    // 6. Goal celebration / missed shot / walkBack during stoppages (uses presentClock since simTime pauses in tickStopped)
-    if (st?.reason === 'goal' && st.scorer === p.team) {
+    // 6. Goal celebration / missed shot / walkBack during stoppages (uses presentClock since simTime pauses and vel is zeroed in tickStopped)
+    if (st?.reason === 'goal') {
       const age = Math.max(0, this.presentClock - this.stoppageAt);
-      if (age < 1.1) return { clip: 'goal', age, loop: false, holdLast: true, driveBall: false };
-      if (Math.hypot(p.vel.x, p.vel.y) > 0.5) return { clip: 'walkBack', age: this.presentClock, loop: true, holdLast: false, driveBall: false };
+      if (st.scorer === p.team) {
+        if (age < 1.1) return { clip: 'goal', age, loop: false, holdLast: true, driveBall: false };
+        return { clip: 'walkBack', age: age - 1.1, loop: true, holdLast: false, driveBall: false };
+      }
+      if (age >= 0.3) return { clip: 'walkBack', age: age - 0.3, loop: true, holdLast: false, driveBall: false };
     }
     if (st?.reason === 'out' && this.lastShotBy?.id === id) {
       const age = this.presentClock - this.lastShotBy.at;
