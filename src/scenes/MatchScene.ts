@@ -181,6 +181,9 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   private artDir!: Record<Id, number>;
   private artDist!: Record<Id, number>;
   private artSimTime = 0;
+  private presentClock = 0;
+  private stoppageRef: unknown = null;
+  private stoppageAt = 0;
   private smr13: Smr13Effects | null = null;
   private refSprite: Phaser.GameObjects.Image | null = null;
   private assistantSprite: Phaser.GameObjects.Image | null = null;
@@ -385,6 +388,9 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       this.assistantSprite = this.add.image(0, 0, TEXTURES.ball).setVisible(false).setName('official-assistant');
     }
     this.artSimTime = 0;
+    this.presentClock = 0;
+    this.stoppageRef = null;
+    this.stoppageAt = 0;
     this.setRosterLooks(null);
     this.artDir = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => [id, id.startsWith('H') ? 0 : 4])) as Record<Id, number>;
     this.artDist = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => [id, 0])) as Record<Id, number>;
@@ -1617,7 +1623,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       case 'distributed': {
         this.smr13?.spawn('strikeTurf', sp.x, sp.y, actorFxScale * 0.9, 99 + sp.y, { flipX: actor ? actor.vel.x < 0 : false });
         this.smr13?.spawn('boot', bp.x, bp.y - playerH * bk * 0.15, fxScale * 0.7, 101 + bp.y);
-        if (e.type === 'shot' && e.by) this.lastShotBy = { id: e.by, at: s.simTime };
+        if (e.type === 'shot' && e.by) this.lastShotBy = { id: e.by, at: this.presentClock };
         break;
       }
       case 'slide': {
@@ -1644,11 +1650,11 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
         const gp = toScreen(L, { x: gx, y: gy });
         const gk = depthScaleAt(L, gp.y);
         this.smr13?.spawn('ripple', gp.x, gp.y - playerH * gk * 0.3, (playerH * gk) / 85, 100 + gp.y + 1, { fadeOut: true });
-        this.officialAction = { kind: 'whistle', at: s.simTime };
+        this.officialAction = { kind: 'whistle', at: this.presentClock };
         break;
       }
       case 'foul': {
-        this.officialAction = { kind: 'whistle', at: s.simTime };
+        this.officialAction = { kind: 'whistle', at: this.presentClock };
         this.venueLayer?.reactDecision();
         // Identify fouled opponent closest to the ball for stumble -> getUp presentation
         const offenderTeam = actor?.team;
@@ -1660,16 +1666,16 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
           const d = Math.hypot(pl.pos.x - s.ball.pos.x, pl.pos.y - s.ball.pos.y);
           if (d < best) { best = d; victim = pid; }
         }
-        if (victim && best < 6) this.lastFoulVictim = { id: victim, at: s.simTime };
+        if (victim && best < 6) this.lastFoulVictim = { id: victim, at: this.presentClock };
         break;
       }
       case 'offside': {
-        this.officialAction = { kind: 'offside', at: s.simTime };
+        this.officialAction = { kind: 'offside', at: this.presentClock };
         this.venueLayer?.reactDecision();
         break;
       }
       case 'out': {
-        if (this.lastShotBy && s.simTime - this.lastShotBy.at < 2.4) this.venueLayer?.reactNearMiss();
+        if (this.lastShotBy && this.presentClock - this.lastShotBy.at < 2.4) this.venueLayer?.reactNearMiss();
         break;
       }
       default:
@@ -1721,9 +1727,9 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
 
     if (p.isKeeper) return null;
 
-    // 4. Foul victim stumble -> getUp
+    // 4. Foul victim stumble -> getUp (uses presentClock so animation plays during stoppage)
     if (this.lastFoulVictim?.id === id) {
-      const age = s.simTime - this.lastFoulVictim.at;
+      const age = this.presentClock - this.lastFoulVictim.at;
       if (age >= 0 && age < 0.4) return { clip: 'stumble', age, loop: false, holdLast: true, driveBall: false };
       if (age >= 0.4 && age < 1.07) return { clip: 'getUp', age: age - 0.4, loop: false, holdLast: false, driveBall: false };
     }
@@ -1732,18 +1738,18 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const recvAge = this.recentEventAge(id, 'received', 0.34);
     if (recvAge !== null) return { clip: 'firstTouch', age: recvAge, loop: false, holdLast: false, driveBall: false };
 
-    // 6. Goal celebration / missed shot / walkBack during stoppages
+    // 6. Goal celebration / missed shot / walkBack during stoppages (uses presentClock since simTime pauses in tickStopped)
     if (st?.reason === 'goal' && st.scorer === p.team) {
-      const age = Math.max(0, s.simTime - (s.events.at(-1)?.at ?? s.simTime));
+      const age = Math.max(0, this.presentClock - this.stoppageAt);
       if (age < 1.1) return { clip: 'goal', age, loop: false, holdLast: true, driveBall: false };
-      if (Math.hypot(p.vel.x, p.vel.y) > 0.5) return { clip: 'walkBack', age: s.simTime, loop: true, holdLast: false, driveBall: false };
+      if (Math.hypot(p.vel.x, p.vel.y) > 0.5) return { clip: 'walkBack', age: this.presentClock, loop: true, holdLast: false, driveBall: false };
     }
     if (st?.reason === 'out' && this.lastShotBy?.id === id) {
-      const age = s.simTime - this.lastShotBy.at;
+      const age = this.presentClock - this.lastShotBy.at;
       if (age >= 0.35 && age < 1.55) return { clip: 'miss', age: age - 0.35, loop: false, holdLast: true, driveBall: false };
     }
     if (st && Math.hypot(p.vel.x, p.vel.y) > 0.5 && st.taker !== id) {
-      return { clip: 'walkBack', age: s.simTime, loop: true, holdLast: false, driveBall: false };
+      return { clip: 'walkBack', age: this.presentClock, loop: true, holdLast: false, driveBall: false };
     }
 
     // 7. Hard reversal plantTurn
@@ -1808,9 +1814,9 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const refK = depthScaleAt(L, refScreen.y);
     const refVec = pitchVectorToScreen(L, { x: rdx, y: rdy });
     const refDir = rDist > 0.3 ? dirFromScreen(refVec.x, refVec.y) : 0;
-    const refWhistle = this.officialAction?.kind === 'whistle' && s.simTime - this.officialAction.at < 1.5;
+    const refWhistle = this.officialAction?.kind === 'whistle' && this.presentClock - this.officialAction.at >= 0 && this.presentClock - this.officialAction.at < 1.5;
     const refClip: Smr12OfficialClip = refWhistle ? 'whistle' : 'refRun';
-    const refAge = refWhistle ? s.simTime - this.officialAction!.at : rDist > 0.3 ? s.simTime : 0;
+    const refAge = refWhistle ? this.presentClock - this.officialAction!.at : rDist > 0.3 ? this.presentClock : 0;
     if (this.art.applyOfficial(this.refSprite, refClip, refAge, refDir, playerH, refK, !refWhistle, refWhistle)) {
       this.refSprite.setPosition(refScreen.x, refScreen.y).setDepth(100 + refScreen.y);
     }
@@ -1824,9 +1830,9 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const aK = depthScaleAt(L, aScreen.y);
     const aVec = pitchVectorToScreen(L, { x: adx, y: 0 });
     const aDir = Math.abs(adx) > 0.3 ? dirFromScreen(aVec.x, aVec.y) : 0;
-    const aOffside = this.officialAction?.kind === 'offside' && s.simTime - this.officialAction.at < 1.8;
+    const aOffside = this.officialAction?.kind === 'offside' && this.presentClock - this.officialAction.at >= 0 && this.presentClock - this.officialAction.at < 1.8;
     const aClip: Smr12OfficialClip = aOffside ? 'offside' : 'assistantRun';
-    const aAge = aOffside ? s.simTime - this.officialAction!.at : Math.abs(adx) > 0.3 ? s.simTime : 0;
+    const aAge = aOffside ? this.presentClock - this.officialAction!.at : Math.abs(adx) > 0.3 ? this.presentClock : 0;
     if (this.art.applyOfficial(this.assistantSprite, aClip, aAge, aDir, playerH, aK, !aOffside, aOffside)) {
       this.assistantSprite.setPosition(aScreen.x, aScreen.y).setDepth(100 + aScreen.y);
     }
@@ -2523,6 +2529,11 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     // Run cycle advances with sim time, so pauses, Coach cards and slow motion freeze/slow it with play.
     const simDt = Phaser.Math.Clamp(s.simTime - this.artSimTime, 0, 0.1);
     this.artSimTime = s.simTime;
+    if (!s.paused) this.presentClock += Math.min(dt, 0.1);
+    if (s.stoppage !== this.stoppageRef) {
+      this.stoppageRef = s.stoppage;
+      this.stoppageAt = this.presentClock;
+    }
     const ballStep = Math.hypot(s.ball.pos.x - this.lastBallPos.x, s.ball.pos.y - this.lastBallPos.y);
     if (!s.paused && ballStep > 0.005 && ballStep < 15) this.ballSpinDist += ballStep;
     this.lastBallPos = { x: s.ball.pos.x, y: s.ball.pos.y };
@@ -2617,7 +2628,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
         const ck = depthScaleAt(L, sc.y);
         return { x: sc.x, y: sc.y, scale: (playerH * ck * 0.85) / SMR13_EFFECTS.flag.frameHeight };
       });
-      this.smr13.updateCornerFlags(cornerCoords, s.simTime);
+      this.smr13.updateCornerFlags(cornerCoords, this.presentClock);
       this.smr13.tick(s.paused ? 0 : dt);
     }
 
