@@ -1687,10 +1687,10 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const p = s.players[id];
     const st = s.stoppage;
 
-    // 1. Throw-in taker holds ball via ballPx until release
-    if (!p.isKeeper && st?.restart === 'throwIn' && st.taker === id) {
-      const age = Math.max(0, s.simTime - (s.events.at(-1)?.at ?? s.simTime));
-      return { clip: 'throwIn', age, loop: false, holdLast: true, driveBall: age < 0.45 };
+    // 1. Throw-in taker holds ball via ballPx during set-piece setup until release
+    if (!p.isKeeper && s.setPiece?.kind === 'throwIn' && s.setPiece.taker === id) {
+      const age = Math.max(0, s.simTime - s.setPiece.since);
+      return { clip: 'throwIn', age, loop: false, holdLast: true, driveBall: s.ball.owner === id && age < 0.45 };
     }
 
     // 2. Keeper holdScan ONLY after an actual secured save while holding the ball
