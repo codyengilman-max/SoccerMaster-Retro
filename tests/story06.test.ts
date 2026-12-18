@@ -80,7 +80,8 @@ describe('Story06 full-still integration', () => {
     expect(story06CueForScene('S1_W05_M')).toBe('science');
     expect(story06CueForScene('S1_W08_E')).toBe('feed');
     expect(story06CueForScene('S1_W09_ARRIVE')).toBe('tournament');
-    expect(story06CueForScene('S1_W10_T')).toBe('transfer');
+    expect(story06CueForScene('S1_W08_B')).toBe('transfer');
+    expect(story06CueForScene('S1_W10_T')).toBeNull();
     expect(story06CueForScene('S1_W02_T')).toBe('code');
   });
 });

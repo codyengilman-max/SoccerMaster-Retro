@@ -112,7 +112,7 @@ export function story06CueForScene(sceneId: string | null | undefined): Story06C
     case 'S1_W15_E': return 'feed';
     case 'S1_W09_ARRIVE':
     case 'S1_W12_ARRIVE': return 'tournament';
-    case 'S1_W10_T': return 'transfer';
+    case 'S1_W08_B': return 'transfer';
     case 'S1_W12_H':
     case 'S1_W16_H': return 'mom';
     case 'S1_W15_R': return 'recruit';
