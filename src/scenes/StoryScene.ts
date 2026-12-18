@@ -1373,7 +1373,7 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
       feedInfo: {
         club: 'FC Batavia U11',
         caption: feedCaption,
-        rank: this.seasonPanel ? this.seasonPanel.split('\n')[0] ?? null : null,
+        rank: this.seasonPanel ? this.seasonPanel.split('\n')[1] ?? null : null,
       },
     });
     if (art.hasBackdrop) {
