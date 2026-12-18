@@ -51,7 +51,11 @@ test('player start screen offers only Story, and it fits the phone viewport', as
   await page.keyboard.press('t');
   await linger(page);
   expect((await diagnostics(page)).activeScenes).toEqual(['start']);
+  // With no save yet, Continue stays disabled and New Game opens Story directly.
   await pressElement(page, 'story-button', 'touch');
+  await linger(page);
+  expect((await diagnostics(page)).activeScenes).toEqual(['start']);
+  await pressElement(page, 'newgame-button', 'touch');
   await waitForScene(page, 'story');
   expect(errors).toEqual([]);
 });

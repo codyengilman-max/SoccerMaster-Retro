@@ -5,8 +5,8 @@
  */
 import { CROSSBAR } from '../game/story/crossbar';
 
-/** The challenge backdrop (schoolyard_crossbar_background_v2.png): measured fractions of its height. */
-export const CROSSBAR_BACKDROP = { width: 1672, height: 941, grassLine: 0.453, roofLine: 0.26 } as const;
+/** The challenge backdrop (Backgrounds/crossbar.png sunset park): measured fractions of its height. */
+export const CROSSBAR_BACKDROP = { width: 1672, height: 941, grassLine: 0.545, roofLine: 0.26 } as const;
 
 /** Camera: behind the spot and at a child's eye height. */
 export const CROSSBAR_CAMERA = { back: 4, height: 1.4, horizonFrac: 0.36, bottomMarginFrac: 0.07, maxGoalWidthFrac: 0.92 } as const;

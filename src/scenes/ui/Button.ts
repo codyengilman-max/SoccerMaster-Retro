@@ -133,6 +133,18 @@ export class Button extends Phaser.GameObjects.Container {
     return this;
   }
 
+  /** Keep button visible on screen while disabling input and dimming it (e.g. Continue with no save). */
+  setDisabled(disabled: boolean): this {
+    this.setAlpha(disabled ? 0.45 : 1);
+    if (this.input) this.input.enabled = !disabled;
+    if (disabled) {
+      this.pressed = false;
+      this.hovered = false;
+      this.redraw();
+    }
+    return this;
+  }
+
   /** Visual bounds in scene coordinates (a Container's own getBounds ignores Graphics). */
   getButtonBounds(): { x: number; y: number; width: number; height: number } {
     return {

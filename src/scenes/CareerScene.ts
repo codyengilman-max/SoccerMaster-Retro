@@ -21,6 +21,7 @@ import { ROLE_CHOICES } from './TacticalTrainingScene';
 import { ROLE_NAME } from './WeeklyTrainingScene';
 import { weeklyProgress } from '../game/career/weeklyTraining';
 import { orientationOf } from '../render/layout';
+import { SCREEN_ART } from '../render/art/screens';
 import { PlayerArt, atlasKey } from '../render/art/playerArt';
 import { SPRITE_CELL } from '../render/art/spriteSets';
 import { DEMO_BALL_PEAK, JUGGLE_PATTERNS, demoBeats, demoLength, demoPose, demoSet, isKeeperExercise, nextBeat, sheetBeats, stepBeats } from '../render/art/homeDemo';
@@ -105,6 +106,7 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
   private busy = false;
   private navigating = false;
   private bg!: Phaser.GameObjects.Graphics;
+  private homeHubBg: Phaser.GameObjects.Image | null = null;
   private demoG!: Phaser.GameObjects.Graphics;
   private demoArt!: PlayerArt;
   private demoImg!: Phaser.GameObjects.Image;
@@ -167,7 +169,8 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
     this.textPage = 0;
     this.toast = 'Loading your career…';
     const res = textResolution();
-    this.bg = this.add.graphics();
+    this.bg = this.add.graphics().setDepth(-1);
+    this.homeHubBg = null;
     this.demoG = this.add.graphics();
     this.demoArt = new PlayerArt(this);
     this.demoImg = this.add.image(0, 0, '__DEFAULT').setVisible(false);
@@ -276,6 +279,23 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
     };
   }
 
+  private ensureHomeHubArt(): void {
+    const { key, url } = SCREEN_ART.homeHub;
+    const attach = (): void => {
+      if (!this.sys.isActive()) return;
+      if (!this.homeHubBg) this.homeHubBg = this.add.image(0, 0, key).setDepth(-2);
+      else if (this.homeHubBg.texture.key !== key) this.homeHubBg.setTexture(key);
+      this.render();
+    };
+    if (this.textures.exists(key)) {
+      if (!this.homeHubBg) this.homeHubBg = this.add.image(0, 0, key).setDepth(-2);
+      return;
+    }
+    this.load.image(key, url);
+    this.load.once(`filecomplete-image-${key}`, attach);
+    if (!this.load.isLoading()) this.load.start();
+  }
+
   private handleShutdown(): void {
     this.scale.off(Phaser.Scale.Events.RESIZE, this.render, this);
     this.unsub?.();
@@ -283,6 +303,9 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
     this.store?.close();
     this.store = null;
     this.buttons = [];
+    this.homeHubBg?.destroy();
+    this.homeHubBg = null;
+    if (this.textures.exists(SCREEN_ART.homeHub.key)) this.textures.remove(SCREEN_ART.homeHub.key);
     this.demoArt.destroy();
   }
 
@@ -399,19 +422,21 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
         const req = this.requiredTasks();
         const tick = (keys: readonly string[]) => req.filter((t) => keys.includes(t.key)).map((t) => `${t.short}: ${t.done ? 'done' : 'to do'}`);
         const todo = (keys: readonly string[]) => req.some((t) => keys.includes(t.key) && !t.done);
+        const firstTodoTrack: Track | null = todo(['juggling']) ? 'juggling' : todo(['firstTouch', 'passing', 'learning']) ? 'ballMastery' : null;
         // One card per curriculum: phase, assigned lesson, compact progress and Continue (no chooser).
         const card = (t: Track, keys: readonly string[]): string => {
           const st = trackStatus(t, s);
           const a = st.current ? activityById(st.current.lesson.id) : undefined;
           const r = st.review ? activityById(st.review) : undefined;
+          const nextDrill = firstTodoTrack === t;
           return [
-            HOME_SECTION_LABELS[t].toUpperCase(),
+            nextDrill ? `★ NEXT REQUIRED · ${HOME_SECTION_LABELS[t].toUpperCase()}` : HOME_SECTION_LABELS[t].toUpperCase(),
             `Phase ${st.phase} of 5 · ${st.phaseName}`,
             a ? `This week: ${a.title}` : 'No lesson available for your setup',
             st.core ? `Core lesson ${st.core.index} of ${st.core.of} · ${st.passed} passed` : `${st.passed} of ${st.total} passed`,
             r ? `Review: ${r.title}` : '',
             ...tick(keys),
-            a ? 'CONTINUE ▸' : '',
+            a ? (nextDrill ? 'START NEXT DRILL ▸' : 'CONTINUE ▸') : '',
           ].filter(Boolean).join('\n');
         };
         return {
@@ -1065,9 +1090,29 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
     const c = this.content();
     const g = this.bg;
     g.clear();
-    g.fillStyle(PALETTE.sand, 1).fillRect(0, 0, width, height);
-    g.fillStyle(PALETTE.cream, 1).fillRoundedRect(8, 8, width - 16, height - 16, 18);
-    g.lineStyle(4, PALETTE.ink, 1).strokeRoundedRect(8, 8, width - 16, height - 16, 18);
+    const useHubArt = this.screen.kind === 'home';
+    if (useHubArt) this.ensureHomeHubArt();
+    const showHubArt = useHubArt && this.homeHubBg !== null && this.textures.exists(SCREEN_ART.homeHub.key);
+    if (this.homeHubBg) {
+      if (showHubArt) {
+        const k = Math.max(width / this.homeHubBg.width, height / this.homeHubBg.height);
+        this.homeHubBg.setScale(k).setPosition(width / 2, height / 2).setVisible(true);
+      } else {
+        this.homeHubBg.setVisible(false);
+      }
+    }
+    if (showHubArt) {
+      g.fillStyle(0x0d1729, 0.56).fillRoundedRect(10, 10, width - 20, height - 20, 18);
+      g.lineStyle(3, PALETTE.mustard, 0.85).strokeRoundedRect(10, 10, width - 20, height - 20, 18);
+      this.title.setColor(CSS.cream);
+      this.body.setColor(CSS.cream);
+    } else {
+      g.fillStyle(PALETTE.sand, 1).fillRect(0, 0, width, height);
+      g.fillStyle(PALETTE.cream, 1).fillRoundedRect(8, 8, width - 16, height - 16, 18);
+      g.lineStyle(4, PALETTE.ink, 1).strokeRoundedRect(8, 8, width - 16, height - 16, 18);
+      this.title.setColor(CSS.ink);
+      this.body.setColor(CSS.ink);
+    }
     const base = Math.max(13, Math.min(portrait ? width * 0.04 : height * 0.04, 20));
     this.title.setText(c.title).setFontSize(Math.round(base * 1.45)).setPosition(width / 2, 18).setWordWrapWidth(width - 40);
 

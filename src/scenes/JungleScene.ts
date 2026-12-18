@@ -43,8 +43,8 @@ const KITS = {
   sam: { shirt: '#7768ae', shade: '#52487d', light: '#9d90cc' },
 } as const;
 const BG_ASSET = 'jungle-ball';
-/** Height fraction of the schoolyard picture where the grass starts (under the crowd's feet and the chalked path). */
-const BG_GRASS_EDGE = 0.455;
+/** Height fraction of the schoolyard picture where the grass starts (under the fence and cheering crowd). */
+const BG_GRASS_EDGE = 0.391;
 /** Atlas ball frame diameter scaled so the new ball draws as wide as the old placeholder's visible disc (r = width / 2 - 2 plus its outline). */
 const BALL_IMG_D = (64 * BALL_TEXTURE_SIZE.width) / (BALL_TEXTURE_SIZE.width - 2);
 const HITSTOP_MS = 70;
