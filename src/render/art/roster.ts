@@ -4,8 +4,10 @@
  * stats, role, RNG or results. Shirt numbers are slot + 1 because the match engine has no squad numbers.
  */
 import appearancesRaw from '../../../docs/art/graphics-v1/assets/gameplay/appearances.json';
+import { cast03Lineup } from './cast03';
+import { isCast03Enabled } from './cast03Flag';
 import { REFERENCE_KITS, type SpriteLook } from './spriteFactory';
-import { appearanceSet, clubSet, protagonistSet, type Kit, type SpriteClub, type SpriteSetId } from './spriteSets';
+import { clubSet, protagonistSet, type Kit, type SpriteClub, type SpriteSetId } from './spriteSets';
 
 interface RawAppearance { readonly id: string; readonly team: number; readonly girl: boolean; readonly hairIndex: number; readonly hairStyle: number }
 const APPEARANCES: ReadonlyMap<string, RawAppearance> = new Map((appearancesRaw as RawAppearance[]).map((a) => [a.id, a]));
@@ -28,6 +30,10 @@ export interface SideDress {
   readonly kit?: Kit;
   /** Side is in a training session: keep the existing sheets until animated training variants are drawn. */
   readonly practice?: boolean;
+  /** Actual saved Week 10 transfer state: before transfer Blake is Batavia; after transfer Blake is Next Horizon and Batavia uses reserve. */
+  readonly transferred?: boolean;
+  /** Batavia keeper identity when Cast 03 is active ('keeper' or 'keeper2'). */
+  readonly keeper?: 'keeper' | 'keeper2';
 }
 
 function look(sheetId: string, side: Side, slot: number): RosterLook {
@@ -54,10 +60,22 @@ export function sideLooks(side: Side, protagonist: { slot: number; look: Protago
   const looks = sheets.map((id, s) => look(id, side, s));
   if (!dress) return looks;
   const kit = dress.kit ?? 'match';
+  const useCast03 = isCast03Enabled() && kit === 'match' && !dress.practice;
+  const lineup = useCast03
+    ? cast03Lineup(dress.club, {
+        hero: protagonist && side === 'home' ? protagonist.look : null,
+        ...(protagonist && side === 'home' ? { heroSlot: protagonist.slot } : {}),
+        transferred: dress.transferred === true,
+        ...(dress.keeper ? { keeper: dress.keeper } : {}),
+      })
+    : null;
   return looks.map((l, s) => {
     const mine = protagonist && side === 'home' && s === protagonist.slot && protagonist.slot >= 1 && protagonist.slot <= 8;
-    // Training keeps the existing training sheets (no animated training variants yet); Batavia's has no keeper row, so its keeper keeps the match sheet's keeper poses.
-    const set = mine ? protagonistSet(protagonist.look, kit, false) : ((kit === 'match' && !dress.practice ? appearanceSet(dress.club, s) : null) ?? clubSet(dress.club, s === 0 ? 'match' : kit));
+    const set = lineup
+      ? lineup[s]!
+      : mine
+        ? protagonistSet(protagonist.look, kit, false)
+        : clubSet(dress.club, s === 0 ? 'match' : kit);
     return { ...l, set, keeper: s === 0 };
   });
 }

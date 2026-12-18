@@ -5,7 +5,10 @@ import { CSS, FONT_FAMILY, PALETTE, textResolution } from '../render/theme';
 import type { InspectableScene, SceneLayoutReport } from './inspectable';
 import { SceneKeys } from './keys';
 import { Button } from './ui/Button';
-import { isVenueId, type VenueId } from '../game/venue';
+import { isVenueId, resolveVenue, type VenueId } from '../game/venue';
+import { isCast03Enabled } from '../render/art/cast03Flag';
+import { venueIntroUrl } from '../render/venueLayer';
+import { shouldExposeDebug } from '../debug/diagnostics';
 
 const { FORMATION_IDS, FORMATIONS, DEFAULT_FORMATION, MATCH_TUNING } = match;
 type FormationId = match.FormationId;
@@ -27,6 +30,9 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
   private venue: 'home' | 'away' | undefined;
   private venueId: VenueId | undefined;
   private competition: 'League' | 'Tournament' | undefined;
+  private blakeTransferred = false;
+  private introImg: Phaser.GameObjects.Image | null = null;
+  private introKey: string | null = null;
   private background!: Phaser.GameObjects.Graphics;
   private diagram!: Phaser.GameObjects.Graphics;
   private title!: Phaser.GameObjects.Text;
@@ -40,18 +46,19 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
     super(SceneKeys.Formation);
   }
 
-  create(data: { career?: boolean; returnTo?: 'story'; resultKey?: string; opponent?: string; venue?: 'home' | 'away'; venueId?: string; competition?: 'League' | 'Tournament' } = {}): void {
+  create(data: { career?: boolean; returnTo?: 'story'; resultKey?: string; opponent?: string; venue?: 'home' | 'away'; venueId?: string; competition?: 'League' | 'Tournament'; blakeTransferred?: boolean } = {}): void {
     this.returnTo = data.returnTo === 'story' ? 'story' : undefined;
     this.resultKey = this.returnTo && typeof data.resultKey === 'string' ? data.resultKey : undefined;
     this.opponent = this.returnTo && typeof data.opponent === 'string' ? data.opponent : undefined;
     this.venue = this.returnTo && (data.venue === 'home' || data.venue === 'away') ? data.venue : undefined;
     this.venueId = this.returnTo && isVenueId(data.venueId) ? data.venueId : undefined;
     this.competition = this.returnTo && (data.competition === 'League' || data.competition === 'Tournament') ? data.competition : undefined;
+    this.blakeTransferred = data.blakeTransferred === true;
     this.navigating = false;
     this.career = data.career === true;
     this.selected = DEFAULT_FORMATION;
     const resolution = textResolution();
-    this.background = this.add.graphics();
+    this.background = this.add.graphics().setDepth(-2);
     this.diagram = this.add.graphics();
     this.title = this.add
       .text(0, 0, 'Choose your formation', { fontFamily: FONT_FAMILY, fontStyle: 'bold', color: CSS.cream, stroke: CSS.ink, strokeThickness: 5, align: 'center' })
@@ -82,6 +89,7 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
     this.input.keyboard?.on('keydown', this.onKeyDown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
+    this.loadVenueIntro();
     this.select(this.selected);
   }
 
@@ -116,7 +124,7 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
   private kickOff(): void {
     if (this.navigating) return;
     this.navigating = true;
-    this.scene.start(SceneKeys.Match, { formation: this.selected, career: this.career, returnTo: this.returnTo, ...(this.resultKey ? { resultKey: this.resultKey } : {}), ...(this.opponent ? { opponent: this.opponent } : {}), ...(this.venue ? { venue: this.venue } : {}), ...(this.venueId ? { venueId: this.venueId } : {}), ...(this.competition ? { competition: this.competition } : {}) });
+    this.scene.start(SceneKeys.Match, { formation: this.selected, career: this.career, returnTo: this.returnTo, ...(this.resultKey ? { resultKey: this.resultKey } : {}), ...(this.opponent ? { opponent: this.opponent } : {}), ...(this.venue ? { venue: this.venue } : {}), ...(this.venueId ? { venueId: this.venueId } : {}), ...(this.competition ? { competition: this.competition } : {}), ...(this.blakeTransferred ? { blakeTransferred: true } : {}) });
   }
 
   private goBack(): void {
@@ -139,9 +147,50 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
     this.layout(size.width, size.height);
   }
 
+  private loadVenueIntro(): void {
+    this.introImg = null;
+    this.introKey = null;
+    if (!isCast03Enabled()) return;
+    const params = new URLSearchParams(window.location.search);
+    const forced = shouldExposeDebug(window.location) ? params.get('venue') : null;
+    const kind = this.returnTo === 'story' ? (this.competition === 'Tournament' ? 'tournament' : 'league') : 'exhibition';
+    const resolved = isVenueId(forced) ? forced : resolveVenue({ kind, side: this.venue ?? 'home', opponent: this.opponent ?? 'royal_salt', saved: this.venueId }).id;
+    if (!resolved) return;
+    const url = venueIntroUrl(resolved);
+    if (!url) return;
+    const key = `venue-intro-${resolved}`;
+    this.introKey = key;
+    const show = (): void => {
+      if (!this.sys?.isActive() || !this.textures.exists(key)) return;
+      this.introImg?.destroy();
+      this.introImg = this.add.image(0, 0, key).setDepth(-1).setAlpha(0.32).setName('venue-intro');
+      this.layoutIntro(this.scale.width, this.scale.height);
+    };
+    if (this.textures.exists(key)) {
+      show();
+    } else {
+      this.load.image(key, url);
+      this.load.once(`filecomplete-image-${key}`, show);
+      if (!this.load.isLoading()) this.load.start();
+    }
+  }
+
+  private layoutIntro(width: number, height: number): void {
+    if (!this.introImg) return;
+    const tex = this.introImg.texture.getSourceImage() as { width?: number; height?: number } | null;
+    const iw = tex?.width || 1600;
+    const ih = tex?.height || 900;
+    const scale = Math.max(width / iw, height / ih);
+    this.introImg.setPosition(width / 2, height / 2).setScale(scale);
+  }
+
   private handleShutdown(): void {
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
     this.input.keyboard?.off('keydown', this.onKeyDown, this);
+    if (this.introKey) this.load.off(`filecomplete-image-${this.introKey}`);
+    this.introImg?.destroy();
+    this.introImg = null;
+    this.introKey = null;
   }
 
   private layout(width: number, height: number): void {
@@ -152,6 +201,7 @@ export class FormationScene extends Phaser.Scene implements InspectableScene {
     g.fillRect(0, 0, width, height);
     g.fillStyle(PALETTE.hillNear, 1);
     g.fillRect(0, height * 0.86, width, height * 0.14);
+    this.layoutIntro(width, height);
 
     this.backButton.setPosition(10 + 48, 10 + 22);
     const titleSize = Math.round(Math.max(20, Math.min(width * (portrait ? 0.075 : 0.045), 40)));

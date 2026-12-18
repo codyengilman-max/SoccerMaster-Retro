@@ -62,6 +62,7 @@ const REFEREE_KEY = 'ref1:offside';
 const rectOf = (r: Phaser.Geom.Rectangle) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
 import { Button } from './ui/Button';
 import { COACH_OVERLAY_DEPTH, CoachOverlay } from './ui/CoachOverlay';
+import { isCast03Set, type Cast03Action } from '../render/art/cast03';
 import { PLAYER_ART, PlayerArt, atlasKey } from '../render/art/playerArt';
 import { teamById } from '../game/rankings/teams';
 import { COACH_POSE, SPRITE_CELL, isSpriteClub, type SpriteClub } from '../render/art/spriteSets';
@@ -100,6 +101,8 @@ export interface MatchSceneData {
   /** The story fixture's saved venue id (assigned when the fixture was created; never rerolled here). */
   readonly venueId?: string;
   readonly competition?: 'League' | 'Tournament';
+  /** Actual saved Week 10 Blake transfer state (read-only cosmetic switch between Batavia Blake/reserve and Horizon p8/Blake). */
+  readonly blakeTransferred?: boolean;
 }
 
 /** Team Training camera magnification over the match view (brief: 1.25–1.40×). */
@@ -226,6 +229,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   private opponent: SpriteClub = 'royal_salt';
   /** The fixture's real opponent (directory id) for names in the report; may differ from the kit sheet. */
   private opponentId = 'royal_salt';
+  private blakeTransferred = false;
+  private debugHero: ProtagonistLook | null = null;
   private collector: EvidenceCollector | null = null;
   /** Career player's own actions for the Match Report; read-only, beside the evidence collector. */
   private ledger: MatchLedger | null = null;
@@ -260,8 +265,18 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.venue = data.venue === 'away' ? 'away' : 'home';
     this.venueId = this.returnTo === 'story' && isVenueId(data.venueId) ? data.venueId : null;
     this.competition = data.competition === 'Tournament' ? 'Tournament' : 'League';
-    this.opponent = isSpriteClub(data.opponent) && data.opponent !== 'batavia' ? data.opponent : 'royal_salt';
+    const params = new URLSearchParams(window.location.search);
+    const debug = shouldExposeDebug(window.location);
+    const forcedOpp = debug ? params.get('opponent') : null;
+    this.opponent = isSpriteClub(forcedOpp) && forcedOpp !== 'batavia'
+      ? forcedOpp
+      : isSpriteClub(data.opponent) && data.opponent !== 'batavia'
+        ? data.opponent
+        : 'royal_salt';
     this.opponentId = typeof data.opponent === 'string' && data.opponent !== 'batavia' && (isSpriteClub(data.opponent) || teamById(data.opponent)) ? data.opponent : this.opponent;
+    this.blakeTransferred = data.blakeTransferred === true || (debug && params.get('transferred') === '1');
+    const forcedHero = debug ? params.get('hero') : null;
+    this.debugHero = forcedHero === 'boy' || forcedHero === 'girl' ? forcedHero : null;
     this.navigating = false;
     this.overlayOn = false;
     this.fieldKey = '';
@@ -269,7 +284,6 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.toastMessage = '';
     this.toastPriorityUntil = 0;
     this.toastUntil = 0;
-    const params = new URLSearchParams(window.location.search);
     const seed = Number(params.get('seed') ?? '1') || 1;
     this.labSeed = seed;
     const fromUrl = params.get('formation') as FormationId | null;
@@ -1466,11 +1480,12 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
 
   /** Cosmetic roster looks (stable per side + slot); the career player shows the chosen boy/girl presentation. */
   private setRosterLooks(protagonist: { id: Id; look: ProtagonistLook } | null): void {
-    const slot = protagonist ? this.sim.state.players[protagonist.id].slot : -1;
+    const effective = protagonist ?? (this.debugHero ? { id: 'H8' as Id, look: this.debugHero } : null);
+    const slot = effective ? this.sim.state.players[effective.id].slot : -1;
     // Team Training: Batavia's blue training kit against teammates in the orange match kit.
     const training = this.team !== null;
-    const home = sideLooks('home', protagonist ? { slot, look: protagonist.look } : null, { club: 'batavia', kit: training ? 'training' : 'match' });
-    const away = sideLooks('away', null, { club: training ? 'batavia' : this.opponent, kit: 'match', practice: training });
+    const home = sideLooks('home', effective ? { slot, look: effective.look } : null, { club: 'batavia', kit: training ? 'training' : 'match', transferred: this.blakeTransferred });
+    const away = sideLooks('away', null, { club: training ? 'batavia' : this.opponent, kit: 'match', practice: training, transferred: this.blakeTransferred });
     this.looks = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => {
       const p = this.sim.state.players[id];
       return [id, (p.team === 'home' ? home : away)[p.slot]!];
@@ -1479,28 +1494,61 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   }
 
   /** Pick a frame from what the sim says the player is doing. Read-only: the sim never sees art state. */
-  private artFrame(id: Id, L: PitchLayout, simDt: number): readonly [PoseKind, number, number] {
+  private artFrame(id: Id, L: PitchLayout, simDt: number): readonly [PoseKind, number, number, Cast03Action, number] {
     const s = this.sim.state;
     const p = s.players[id];
     const speed = Math.hypot(p.vel.x, p.vel.y);
     const pad = s.pad;
     let kind: PoseKind = speed > 0.6 ? 'run' : 'idle';
+    let action: Cast03Action = speed > 0.6 ? 'run' : 'idle';
+    let progress = 0;
     let heading: Vec2 | null = speed > 0.6 ? p.vel : id === s.controlledId && pad.actor === id ? pad.facing : null;
     if (pad.actor === id && (pad.phase === 'slideStart' || pad.phase === 'slideActive' || pad.phase === 'slideRecovery')) {
       kind = 'slide';
+      action = p.isKeeper ? 'dive' : 'slide';
+      progress = pad.phase === 'slideStart' ? 0.15 : pad.phase === 'slideActive' ? 0.55 : 0.9;
       heading = pad.slideDir ?? heading;
     } else if (pad.actor === id && (pad.phase === 'tackleStart' || pad.phase === 'tackleActive')) {
-      // A standing tackle is a step-in poke on the feet: the kick pose, along the tackle.
       kind = 'kick';
+      action = p.isKeeper ? 'collect' : 'standingTackle';
+      progress = pad.phase === 'tackleStart' ? 0.25 : 0.75;
       heading = pad.slideDir ?? heading;
     } else {
       for (let i = s.events.length - 1; i >= 0; i--) {
         const e = s.events[i]!;
-        if (s.simTime - e.at > 0.5) break;
+        const age = s.simTime - e.at;
+        if (age > 0.5) break;
         if (e.by !== id) continue;
-        if (p.isKeeper && (e.type === 'saved' || e.type === 'parried')) { kind = 'dive'; break; }
-        if (s.simTime - e.at <= 0.25 && (e.type === 'pass' || e.type === 'shot' || e.type === 'distributed' || e.type === 'slide')) {
-          kind = e.type === 'slide' ? 'slide' : 'kick';
+        if (p.isKeeper && e.type === 'parried') { kind = 'dive'; action = 'dive'; progress = Math.min(1, age / 0.4); break; }
+        if (p.isKeeper && e.type === 'saved') { kind = 'dive'; action = 'collect'; progress = Math.min(1, age / 0.4); break; }
+        if (p.isKeeper && e.type === 'distributed' && age <= 0.35) {
+          kind = 'kick';
+          action = e.detail?.includes('throw') ? 'throwBall' : 'punt';
+          progress = Math.min(1, age / 0.35);
+          break;
+        }
+        if (age <= 0.32 && e.type === 'shot') {
+          kind = 'kick';
+          action = e.detail?.includes('quick') ? 'quickShot' : 'shot';
+          progress = Math.min(1, age / 0.32);
+          break;
+        }
+        if (age <= 0.28 && e.type === 'pass') {
+          kind = 'kick';
+          action = 'pass';
+          progress = Math.min(1, age / 0.28);
+          break;
+        }
+        if (age <= 0.28 && e.type === 'standing') {
+          kind = 'kick';
+          action = 'standingTackle';
+          progress = Math.min(1, age / 0.28);
+          break;
+        }
+        if (age <= 0.35 && e.type === 'slide') {
+          kind = 'slide';
+          action = p.isKeeper ? 'dive' : 'slide';
+          progress = Math.min(1, age / 0.35);
           break;
         }
       }
@@ -1510,7 +1558,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       this.artDir[id] = dirFromScreen(v.x, v.y);
     }
     this.artDist[id] = (this.artDist[id] + speed * simDt) % 1000;
-    return [kind, this.artDir[id], Math.floor(this.artDist[id] / 0.55)];
+    return [kind, this.artDir[id], Math.floor(this.artDist[id] / 0.55), action, progress];
   }
 
   /** Regular matches: this location and game type's venue, or a reported gap (never guessed). `?debug&venue=<id>` previews one. */
@@ -2061,17 +2109,23 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     g.clear();
     this.fieldTop.clear();
     const pal = this.venueLayer?.palette;
+    const paletteGround = this.venueLayer?.paletteGround === true && !this.team;
     g.fillStyle(pal ? pal.desert : PALETTE.track, 1);
     g.fillRect(0, 0, width, height);
     if (this.team) this.drawTrainingVenue(g, L, P);
-    g.fillStyle(pal ? pal.runoff : PALETTE.surround, 1);
-    g.fillPoints(quadToScreen(L, pal ? { x: -3, y: -3, width: P.length + 6, height: P.width + 6 } : { x: -3, y: -2, width: P.length + 6, height: P.width + 4 }), true);
-    const stripes = 15;
-    // Over a venue's grass material the stripes only tint it; the plain field paints them solid.
+    // Venues05 palette ground pass draws desert, path, runoff, 15 mow bands, and sideline accents directly.
     const top = venue ? this.fieldTop : g;
-    for (let i = 0; i < stripes; i++) {
-      top.fillStyle(i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassDark, venue ? 0.14 : 1);
-      top.fillPoints(quadToScreen(L, { x: (i * P.length) / stripes, y: 0, width: P.length / stripes, height: P.width }), true);
+    if (paletteGround && this.venueLayer) {
+      this.venueLayer.drawGround(g, L);
+    } else {
+      g.fillStyle(pal ? pal.runoff : PALETTE.surround, 1);
+      g.fillPoints(quadToScreen(L, pal ? { x: -3, y: -3, width: P.length + 6, height: P.width + 6 } : { x: -3, y: -2, width: P.length + 6, height: P.width + 4 }), true);
+      const stripes = 15;
+      // Over a venue's grass material the stripes only tint it; the plain field paints them solid.
+      for (let i = 0; i < stripes; i++) {
+        top.fillStyle(i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassDark, venue ? 0.14 : 1);
+        top.fillPoints(quadToScreen(L, { x: (i * P.length) / stripes, y: 0, width: P.length / stripes, height: P.width }), true);
+      }
     }
     const lw = Math.max(2, L.scale * 0.2);
     const line = (points: readonly Vec2[]): void => {
@@ -2196,11 +2250,11 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       const sp = toScreen(L, p.pos);
       const img = this.sprites[id];
       const k = depthScaleAt(L, sp.y);
-      const [kind, dir, pose] = this.artFrame(id, L, simDt);
-      this.art.apply(img, this.looks[id], kind, dir, pose, playerH, k).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setAngle(0);
+      const [kind, dir, pose, action, progress] = this.artFrame(id, L, simDt);
+      this.art.apply(img, this.looks[id], kind, dir, pose, playerH, k, action, progress).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setAngle(0);
       // The away keeper tint only distinguishes the drawn placeholder keepers; owner art has its own kit.
       if (id === 'A1') {
-        if (img.texture.key.startsWith('spr2:')) img.clearTint();
+        if (img.texture.key.startsWith('spr2:') || isCast03Set(img.texture.key)) img.clearTint();
         else img.setTint(0xb7d3ff);
       }
       const e = ellipse(p.pos, 0.85);
@@ -2218,7 +2272,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const head = toScreen(L, ctrl.pos);
     // Above the oversized sprite's visible head, not the old placeholder height.
     const headK = depthScaleAt(L, head.y);
-    const top = head.y - playerH * headK * PLAYER_ART.bodyScale - 5;
+    const headScale = isCast03Set(this.looks[s.controlledId]?.set) ? 1 : PLAYER_ART.bodyScale;
+    const top = head.y - playerH * headK * headScale - 5;
     const tri = Math.max(6, playerH * headK * 0.16);
     o.fillStyle(PALETTE.mustard, hasBall ? 1 : 0.5);
     o.lineStyle(2, PALETTE.ink, 1);

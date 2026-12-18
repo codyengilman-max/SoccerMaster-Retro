@@ -72,9 +72,8 @@ test('Season One cutscenes: departure plate and aquarium for the chosen girl, sp
   const errors = trackConsoleErrors(page);
   await toDeparture(page, modeFor(info));
   const depart = await story(page, (x) => x.art?.backgroundShown === true, 'departure art loaded');
-  expect(depart.art!.background).toBe('departure-girl');
-  // Mom speaks at the departure, but the car painting already shows her and the player: no second portrait of either.
-  expect(depart.art!.embedded).toEqual(['caregiver', 'player']);
+  // Story06 full still replaces the older departure plate and suppresses all pop-up portraits while visible.
+  expect(depart.art!.background).toBe('girl/departure.webp');
   expect(depart.art!.castInBackdrop).toBe(true);
   expect(depart.art!.cast).toEqual([]);
   const s = await advanceTo(page, modeFor(info), (x) => x.scene === 'S1_PRO_ROOM' && x.type === 'line', 'aquarium line');
@@ -104,6 +103,7 @@ test.describe('reduced motion', () => {
     const keys = (await diagnostics(page)).textureKeys as readonly string[];
     // Only the start screen's own illustration may be resident once the story has shut down.
     expect(keys.filter((k) => k.startsWith('art-v1:'))).toEqual(keys.includes('art-v1:home-screen') ? ['art-v1:home-screen'] : []);
+    expect(keys.filter((k) => k.startsWith('story06:'))).toEqual([]);
   });
 });
 

@@ -11,6 +11,12 @@ Sections below are a history log, newest first; each header records where that w
 | **Blocked** (fail-closed by design) | Team Training scoring: `SESSION_CARDS` empty, all 972 routes "not counted"; the story continues without credit. Coach-approved All36 package (36 situations, outfield only) inventoried, not imported: `docs/training/all36/INVENTORY.md`, PR C. Audited v1.2 (48 cards, 0 approved) is superseded for scoring |
 | **Proposed** (owner-approved, not built) | All36 Team Training integration (PR C); standing tackle replacing BLOCK and pad double-tap quick shot (H6, PR D); rest defence and golden-moment highlights (H7, PR E) |
 
+**Cast 03 graphics integration** (branch `devin/1797616303-cast03-graphics` off `main`, review PR — not merged):
+- Replaced superseded `rosters-v2` match sheets in place with Cast 03 match sheets (`Batavia03` 12 sheets, `Horizon03` 10 sheets, 4 active `Opponents` teams × 9 = 36 sheets; unassigned `visitor_1`–`visitor_4` and `ReferenceOnly` excluded), scaled once at `playerH * depthScaleAt / 100` with `(0.5, 0.9375)` origin and reversible `?cast03=0` fallback.
+- Wired saved Week 10 Blake transfer state (`hasBlakeTransferred`) to switch Batavia (`blake` ↔ `reserve`) and Next Horizon (`p8` ↔ `blake`) with zero duplicate Blakes.
+- Updated `Venues05` layouts (22 props/venue, palette ground pass, 4 `intro.webp` establishing shots on `FormationScene`) and `Story06` full stills (11 cues × boy/girl, portrait suppression/restoration, live tournament board & social feed overlays, recruitment `overall >= 60` gate).
+- Verification: `npm run typecheck`, `npm test` (113 files / 1,609 tests), `npm run build`, Playwright `e2e/graphics.spec.ts` + `e2e/venues.spec.ts` (13/13), and multi-viewport smoke pass (390×844, 844×390, 320×568, 568×320, 1280×720). Chromium emulation only, not yet verified on a real iPhone.
+
 **Cleanup pass (D77, branch `devin/1793988658-cleanup-pass` off `main` 23b3e00):** weekly home screen, one-tap lesson and Team Training starts, development wording removed for players. Audit: `docs/CLEANUP_AUDIT.md`.
 | **Deferred** | Chips, lofted shots, extra passing/defensive controls (H6); Weeks 11–18 content; school rewards (`SCHOOL_REWARD_RULE = null`) |
 | **Not planned** | Match-long position lock (H1); story-match Coach Moments, in-match tactical questions, Decision Heat in matches, tactical-choice Match Report scoring (H3) |
