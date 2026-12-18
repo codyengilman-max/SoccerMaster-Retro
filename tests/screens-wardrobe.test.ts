@@ -70,11 +70,19 @@ describe('Screens & HeroWardrobe integration', () => {
     expect(heroWardrobeForScene('S1_W02_T')).toBeNull();
   });
 
-  it('StoryStore.hasValidSave returns false before any save and true only after a valid save exists', async () => {
+  it('StoryStore.hasValidSave returns false before any save and true for valid or recoverable legacy saves', async () => {
     const store = await StoryStore.open(undefined);
     expect(await store.hasValidSave('main')).toBe(false);
     const began = await store.begin('main');
     expect(began.ok).toBe(true);
     expect(await store.hasValidSave('main')).toBe(true);
+
+    // Recoverable older Season One (s1-v1.0) Week 3+ save keeps Continue enabled so Restart story can preserve career.
+    const mem = (store as unknown as { memory: Map<string, unknown> }).memory;
+    mem.set('legacy-w3', { schema: 1, careerId: 'legacy-w3', contentVersion: 's1-v1.0', sceneId: 'S1_W03_G', nodeId: 'n1' });
+    expect(await store.hasValidSave('legacy-w3')).toBe(true);
+    // Corrupt/unparseable record stays disabled.
+    mem.set('corrupt', { bad: true });
+    expect(await store.hasValidSave('corrupt')).toBe(false);
   });
 });

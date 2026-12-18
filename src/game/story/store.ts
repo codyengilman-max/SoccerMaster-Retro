@@ -137,9 +137,14 @@ export class StoryStore {
     });
   }
 
-  /** Read-only check: true only when a valid, non-retired Season One story save exists for `careerId`. */
+  /** Read-only check: true when a resumable or recoverable Season One story save exists for `careerId`. */
   hasValidSave(careerId: string): Promise<boolean> {
-    const valid = (raw: unknown): boolean => raw !== undefined && !isRetired(raw) && parseStoryState(raw).ok;
+    const valid = (raw: unknown): boolean => {
+      if (raw === undefined) return false;
+      if (isRetired(raw)) return true;
+      const p = parseStoryState(raw);
+      return p.ok || p.error === UNMAPPABLE;
+    };
     if (!this.db) return Promise.resolve(valid(this.memory.get(careerId)));
     return new Promise((resolve) => {
       try {
