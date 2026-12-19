@@ -432,7 +432,7 @@ export class MatchSim {
       return;
     }
     const kick = s.ball.kick;
-    if (!owner && kick && kick.team === 'home' && kick.kind !== 'touch') {
+    if (!owner && kick && kick.team === 'home' && kick.kind === 'pass') {
       // Stopped unclaimed home pass: allow manual SWITCH, but avoid auto-ripping control off the active player.
       s.switchCandidate = this.bestChallenger(s.controlledId);
       return;
