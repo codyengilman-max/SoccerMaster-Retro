@@ -431,20 +431,31 @@ export class MatchSim {
       // A friendly kick in flight (with or without a receiver) never hands control to a chaser.
       return;
     }
+    const kick = s.ball.kick;
+    if (!owner && kick && kick.team === 'home' && kick.kind !== 'touch') {
+      // Stopped unclaimed home pass: allow manual SWITCH, but avoid auto-ripping control off the active player.
+      s.switchCandidate = this.bestChallenger(s.controlledId);
+      return;
+    }
     const best = this.bestChallenger(null);
     s.switchCandidate = this.bestChallenger(s.controlledId);
     const cur = s.players[s.controlledId];
     if (!best || best === cur.id) return;
-    // The controlled player's own committed tackle plays out; only SWITCH moves control during it.
+    // The controlled player's own committed tackle or active close-range jockey plays out; only SWITCH moves control during it.
     if (this.committedActor(cur.id)) return;
+    if ((s.pad.phase === 'jockey' || s.pad.jockeying) && Math.hypot(s.ball.pos.x - cur.pos.x, s.ball.pos.y - cur.pos.y) < 7) return;
     const gap = this.arrival(cur) - this.arrival(s.players[best]);
     const unavailable = cur.isKeeper || cur.team !== 'home';
+    const point = s.ball.owner ? s.ball.pos : chasePoint(s, T);
+    const curDist = Math.hypot(point.x - cur.pos.x, point.y - cur.pos.y);
+    const irrelevant = curDist > O.irrelevantDistanceYards && gap > 2.5;
     // Only an unavailable pick (keeper or not ours) switches at once; otherwise every hold applies, so control never ping-pongs.
     if (!unavailable) {
       if (s.simTime - s.controlSince < O.minHoldSeconds) return;
-      if (s.simTime < s.manualUntil) return;
+      if (s.simTime < s.manualUntil && !irrelevant) return;
       if (best === s.prevControlledId && s.simTime - s.controlSince < O.returnHoldSeconds) return;
-      if (gap < O.advantageSeconds) return;
+      const neededGap = owner ? O.advantageSeconds : O.looseBallAdvantageSeconds;
+      if (gap < neededGap) return;
     }
     this.setControl(best, owner ? 'defend' : 'loose ball');
   }
@@ -492,29 +503,51 @@ export class MatchSim {
     return pad.actor === id && (ph === 'tackleStart' || ph === 'tackleActive' || ph === 'tackleRecovery' || ph === 'slideStart' || ph === 'slideActive' || ph === 'slideRecovery');
   }
 
-  /** Estimated seconds for a home outfielder to reach the ball (or the loose ball's stopping point). */
-  private arrival(p: MatchPlayer): number {
+  /** Estimated seconds for a home outfielder to intercept the ball (goal-side, momentum, recovery & stick aware). */
+  private arrival(p: MatchPlayer, forManual = false): number {
     const T = this.tuning;
     const O = T.offBall;
     const s = this.s;
-    const point = s.ball.owner ? s.ball.pos : chasePoint(s, T);
+    const owner = s.ball.owner ? s.players[s.ball.owner] : null;
+    const point = owner
+      ? { x: owner.pos.x + owner.vel.x * 0.25, y: owner.pos.y + owner.vel.y * 0.25 }
+      : chasePoint(s, T);
     const ex = p.pos.x + p.vel.x * O.velocityLookSeconds;
     const ey = p.pos.y + p.vel.y * O.velocityLookSeconds;
     let t = Math.hypot(point.x - ex, point.y - ey) / T.movement.pressSpeed;
-    // Home defends x = 0: a player upfield of the ball must get round it to be goal-side.
+    // Home defends x = 0: reward goal-side defenders and penalise players caught upfield of the ball.
     if (p.pos.x > point.x + 2) t += O.behindPenaltySeconds;
+    else if (p.pos.x < point.x - 1) t = Math.max(0, t - O.goalSideBonusSeconds);
+    // Recovering / beaten defenders are less ready to challenge immediately.
+    if (s.simTime < (s.beatenUntil[p.id] ?? 0)) t += O.recoveryPenaltySeconds;
+    // When manually switching with an active stick direction, favour candidates in that direction from current player.
+    if (forManual) {
+      const st = s.pad.stick;
+      const mag = Math.hypot(st.x, st.y);
+      if (mag > 0.25) {
+        const cur = s.players[s.controlledId];
+        const dx = p.pos.x - cur.pos.x;
+        const dy = p.pos.y - cur.pos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.5) {
+          const align = (dx * st.x + dy * st.y) / (dist * mag);
+          if (align > 0.4) t = Math.max(0, t - O.stickAlignmentBonusSeconds * align);
+        }
+      }
+    }
     return t;
   }
 
   /** Best available home outfielder by arrival estimate, excluding one id; ties keep player order. */
   private bestChallenger(exclude: MatchPlayerId | null): MatchPlayerId | null {
     const s = this.s;
+    const forManual = exclude !== null;
     let best: MatchPlayerId | null = null;
     let bestT = Infinity;
     for (const id of TEAM_PLAYER_IDS.home) {
       const p = s.players[id];
       if (id === exclude || p.isKeeper || this.committedActor(id)) continue;
-      const t = this.arrival(p);
+      const t = this.arrival(p, forManual);
       if (t < bestT - 1e-9) {
         best = id;
         bestT = t;
@@ -525,11 +558,16 @@ export class MatchSim {
 
   private setControl(id: MatchPlayerId, why: string): void {
     const s = this.s;
+    const from = s.controlledId;
     s.controlEpoch += 1;
-    if (s.controlledId !== id) s.prevControlledId = s.controlledId;
+    if (from !== id) s.prevControlledId = from;
     s.controlledId = id;
     s.controlSince = s.simTime;
-    s.lastSwitch = { id, why, at: s.simTime };
+    // Decisive possession wins or restarts clear any stale defensive manual hold.
+    if (why !== 'manual' && why !== 'defend' && why !== 'loose ball') s.manualUntil = 0;
+    s.lastSwitch = { id, from, why, at: s.simTime };
+    s.switchLog.push({ at: s.simTime, from, to: id, why });
+    if (s.switchLog.length > 24) s.switchLog.shift();
     s.receiveAssist = null;
     this.emit('control', id, why);
   }
@@ -2332,6 +2370,7 @@ export class MatchSim {
       manualUntil: 0,
       switchCandidate: null,
       lastSwitch: null,
+      switchLog: [],
       receiveAssist: null,
       possessionSeq: 0,
       establishedTeam: null,

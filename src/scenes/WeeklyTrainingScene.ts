@@ -366,12 +366,12 @@ export class WeeklyTrainingScene extends Phaser.Scene implements InspectableScen
         lines = ['Saving…'];
         break;
       case 'observe':
-        lines = [...this.statusLines(), '', 'OBSERVE', ...(v?.visible_cues ?? []), '', 'DECIDE: what do you do?'];
+        lines = [...this.statusLines(), '', 'OBSERVE', 'Read the pitch: check spacing, pressure, and open lanes.', '', 'DECIDE: what do you do?'];
         acts = [...(e?.choices ?? []).map((c) => ({ name: `opt-${c.id}`, label: `${c.id}. ${c.label}`, onClick: () => this.decide(c.id) })), { name: 'tt-leave', label: 'Leave · nothing saved', onClick: () => this.leave() }];
         break;
       case 'result':
       case 'saveFailed':
-        lines = ['LEARN', ...(this.verdict ? verdictLines(this.verdict) : []), '', this.saved, ...this.statusLines()];
+        lines = ['LEARN', ...(this.verdict ? verdictLines(this.verdict) : []), ...(v?.visible_cues?.length ? ['', 'KEY READS', ...v.visible_cues] : []), '', this.saved, ...this.statusLines()];
         acts =
           this.screen === 'saveFailed'
             ? [{ name: 'tt-retry-save', label: 'Try saving again', onClick: () => void this.record() }, { name: 'tt-done', label: this.returnTo === 'story' ? 'Back to week' : 'Back to Team Training', onClick: () => this.leave() }]

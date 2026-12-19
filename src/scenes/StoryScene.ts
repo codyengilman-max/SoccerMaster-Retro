@@ -1052,9 +1052,12 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
     } else if (this.mode === 'crossbar' && this.contest) {
       const c = this.contest;
       const slot = nextSlot(c);
-      const main = c.attempts.filter((a) => a.round === 'main' && a.participant === 'player').length;
-      const turn = slot?.round === 'warmup' ? 'Warm-up (does not count)' : slot?.round === 'sudden' ? 'Sudden death' : `Shot ${Math.min(3, main + 1)} of 3`;
-      body = `${this.name()} ${points(c, 'player')} · ${this.opponent()} ${points(c, 'blake')} · ${turn}`;
+      const pMain = c.attempts.filter((a) => a.round === 'main' && a.participant === 'player' && a.state === 'resolved');
+      const oMain = c.attempts.filter((a) => a.round === 'main' && a.participant === 'blake' && a.state === 'resolved');
+      const dots = (list: typeof pMain) => [0, 1, 2].map((i) => (i < list.length ? (list[i]!.scored ? '★' : '●') : '○')).join('');
+      const roundNum = Math.min(3, (slot?.participant === 'blake' ? oMain.length : pMain.length) + 1);
+      const turn = slot?.round === 'warmup' ? 'Warm-up (does not count)' : slot?.round === 'sudden' ? 'Sudden death' : `Round ${roundNum} of 3`;
+      body = `${this.name()} ${points(c, 'player')} [${dots(pMain)}] · ${this.opponent()} ${points(c, 'blake')} [${dots(oMain)}] · ${turn}`;
       const last = this.lastShot;
       const said = last ? `${last.who === 'blake' ? `${this.opponent()}: ` : ''}${OUTCOME_WORD[last.outcome]} ${pointWord(last.scored, last.warmup)}` : '';
       hint = this.anim ? '…' : slot?.participant === 'player' ? `${said ? `${said} ` : ''}Your kick: press, pull back, let go.` : slot ? `${said ? `${said} ` : ''}${this.opponent()} is shooting…` : said || 'Done.';

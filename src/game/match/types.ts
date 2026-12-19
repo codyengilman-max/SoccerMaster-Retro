@@ -338,7 +338,9 @@ export interface MatchState {
   /** Next-best home outfielder a SWITCH press would select (preview marker), or null. */
   switchCandidate: MatchPlayerId | null;
   /** Latest control change, for the dev overlay and tests. */
-  lastSwitch: { readonly id: MatchPlayerId; readonly why: string; readonly at: number } | null;
+  lastSwitch: { readonly id: MatchPlayerId; readonly from: MatchPlayerId; readonly why: string; readonly at: number } | null;
+  /** Recent control changes (ring buffer for diagnostics and switching verification). */
+  switchLog: { readonly at: number; readonly from: MatchPlayerId; readonly to: MatchPlayerId; readonly why: string }[];
   /** Pass receiver handed control at release keeps meeting the ball until the user gives fresh stick input. */
   receiveAssist: { readonly id: MatchPlayerId; readonly stick: Vec2 } | null;
   /** Stable team-possession sequence: bumps only when a team establishes possession. */

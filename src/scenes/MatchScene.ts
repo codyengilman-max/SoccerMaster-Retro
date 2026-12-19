@@ -1171,10 +1171,10 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const result = match.matchResult(s);
     const title = mode === 'halftime' ? 'Half-time' : result === 'win' ? 'Full-time — you win!' : result === 'draw' ? 'Full-time — a draw' : 'Full-time — you lose';
     const lines = [
-      `Home ${s.score.home} – ${s.score.away} Away`,
+      `${this.teamLabel('home')} ${s.score.home} – ${s.score.away} ${this.teamLabel('away')}`,
       `Shots ${st.shots.home}–${st.shots.away} · Passes ${st.passes.home}–${st.passes.away} · Saves ${st.saves.home}–${st.saves.away}`,
       mode === 'halftime'
-        ? 'Away kicks off the second half. Teams keep the same ends.'
+        ? `${this.teamLabel('away')} kicks off the second half. Teams keep the same ends.`
         : this.collector
           ? 'Your game moments from this match are saved to Home Training.'
           : 'Play again for a new match, or go back to the menu.',
@@ -2262,6 +2262,24 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     return { x: width - EDGE - w, y: height - EDGE - h - 14, width: w, height: h };
   }
 
+  private teamLabel(side: 'home' | 'away'): string {
+    if (side === 'home') return 'FC Batavia';
+    return teamById(this.opponentId)?.name ?? clubDisplayName(this.opponentId, {});
+  }
+
+  private minimapColor(team: 'home' | 'away'): number {
+    if (team === 'home') return PALETTE.mustard;
+    switch (this.opponentId) {
+      case 'next_horizon': return 0x26a65b;
+      case 'royal_salt': return 0xc0392b;
+      case 'valley_rising': return 0xf4f1ea;
+      case 'desert_tuzon': return 0xd96b27;
+      case 'sol_vista': return 0x2980b9;
+      case 'dynamics': return 0x2b6cb0;
+      default: return PALETTE.blue;
+    }
+  }
+
   private drawMinimap(g: Phaser.GameObjects.Graphics): void {
     const s = this.sim.state;
     const P = U11_9V9_PITCH;
@@ -2285,7 +2303,11 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     for (const id of MATCH_PLAYER_IDS) {
       const p = s.players[id];
       const q = at(p.pos);
-      g.fillStyle(p.team === 'home' ? PALETTE.tomato : PALETTE.blue, 1).fillCircle(q.x, q.y, id === s.controlledId ? 2.6 : 1.8);
+      const col = this.minimapColor(p.team);
+      if (id === s.controlledId) {
+        g.fillStyle(PALETTE.cream, 1).fillCircle(q.x, q.y, 3.2);
+      }
+      g.fillStyle(col, 1).fillCircle(q.x, q.y, id === s.controlledId ? 2.2 : 1.8);
     }
     const b = at(s.ball.pos);
     g.fillStyle(PALETTE.cream, 1).fillCircle(b.x, b.y, 2.2);
@@ -2868,7 +2890,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       const left = t.observer ? Math.ceil(t.observer.remaining(s)) : null;
       const n = t.situations.length;
       this.scoreText.setText(`Team Training\n${sit ? sit.title : 'Loading…'}${n ? `${this.scale.height > this.scale.width ? '\n' : ' · '}Attempt ${Math.min(t.index + 1, n)}/${n}` : ''}${left !== null ? ` · 0:${String(left).padStart(2, '0')}` : ''}`);
-    } else this.scoreText.setText(`Home ${s.score.home} – ${s.score.away} Away${tags}`);
+    } else this.scoreText.setText(`${this.teamLabel('home')} ${s.score.home} – ${s.score.away} ${this.teamLabel('away')}${tags}`);
     if (s.timeScale < 1 && s.timeScale > 0) {
       g.lineStyle(8, PALETTE.cream, 0.55);
       g.strokeRect(4, 4, width - 8, height - 8);
@@ -2876,10 +2898,12 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const st = s.stoppage;
     let banner = '';
     if (s.phase === 'stopped' && st) {
+      const scorerName = st.scorer === 'home' ? this.teamLabel('home') : this.teamLabel('away');
+      const restartName = st.restartTeam === 'home' ? this.teamLabel('home') : this.teamLabel('away');
       banner =
         st.reason === 'goal'
-          ? `GOAL! ${st.scorer === 'home' ? 'Home' : 'Away'} scores — ${s.clock ? `kick-off to ${st.restartTeam === 'home' ? 'Home' : 'Away'}` : 'sandbox restart'}`
-          : restartBanner(st.reason, st.restart, st.restartTeam === 'home' ? 'Home' : 'Away');
+          ? `GOAL! ${scorerName} scores — ${s.clock ? `kick-off to ${restartName}` : 'sandbox restart'}`
+          : restartBanner(st.reason, st.restart, restartName);
     } else if (s.phase === 'kickoff') {
       const kickoffs = s.clock ? ['Kick-off…', 'Second-half kick-off…', 'Restart…'] : ['Sandbox kick-off…', 'Sandbox kick-off…', 'Sandbox restart…'];
       const second = s.clock?.half === 2 && s.clock.elapsed === 0;

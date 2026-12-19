@@ -439,9 +439,14 @@ export class CareerScene extends Phaser.Scene implements InspectableScene, Gamep
             a ? (nextDrill ? 'START NEXT DRILL ▸' : 'CONTINUE ▸') : '',
           ].filter(Boolean).join('\n');
         };
+        const reqSummary = req.length
+          ? `This week: ${req.map((t) => `${t.short} ${t.done ? '✓' : '○'}`).join(' · ')}\n`
+          : '';
         return {
           title: `${p.name} · Week ${s.week}`,
-          body: req.length && req.every((t) => t.done) ? 'This week\'s home training is done. Tap Back to story to continue the week.' : 'Tap Continue for your next lesson. Watch it, practise, then Log practice.',
+          body: req.length && req.every((t) => t.done)
+            ? `${reqSummary}This week's Home Training drills are complete. Tap Back to story to continue.`
+            : `${reqSummary}Home physical drills (separate from Driveway Dribbling). Tap ★ Next Required, watch, practise, then Log practice.`,
           cards: true,
           actions: [
             { name: 'continue-juggling', label: card('juggling', ['juggling']), on: todo(['juggling']), onClick: () => this.continueTrack('juggling') },

@@ -249,4 +249,37 @@ describe('league-match player switching', () => {
     });
     expect(steered).toBe(true);
   });
+
+  it('manual protection window (>=1.5s) prevents rapid 1.2s auto-override and logs switch diagnostics', () => {
+    expect(O.manualHoldSeconds).toBeGreaterThanOrEqual(1.5);
+    expect(O.manualHoldSeconds).toBeLessThanOrEqual(2.0);
+    const sim = stage({ H3: { x: 35, y: 25 }, H8: { x: 39, y: 25 }, H6: { x: 40, y: 22 }, A6: { x: 42, y: 25 } }, { owner: 'A6', pos: { x: 41.4, y: 25 } }, 'H8');
+    expect(sim.command({ type: 'switchPlayer' })).toBe(true);
+    const picked = sim.state.controlledId;
+    const manualAt = sim.state.simTime;
+    // Simulate 1.45s (past the old 1.2s override window) — control must remain on the manually picked defender.
+    run(sim, 1.45, F, () => {
+      if (sim.state.ball.owner && sim.state.players[sim.state.ball.owner].team === 'home') return true;
+      expect(sim.state.controlledId).toBe(picked);
+      return false;
+    });
+    expect(sim.state.switchLog.length).toBeGreaterThan(0);
+    const entry = sim.state.switchLog.find((e) => e.why === 'manual' && Math.abs(e.at - manualAt) < 1e-6);
+    expect(entry).toBeDefined();
+    expect(entry?.to).toBe(picked);
+    expect(entry?.from).toBe('H8');
+  });
+
+  it('active close-range jockey protects the controlled defender from automatic switching', () => {
+    const sim = stage({ H7: { x: 37, y: 25 }, H8: { x: 39.5, y: 25 }, A6: { x: 41, y: 25 } }, { owner: 'A6', pos: { x: 40.4, y: 25 } }, 'H7');
+    sim.arrange((s) => {
+      s.controlSince = s.simTime - 3;
+      s.pad.jockeying = true;
+    });
+    run(sim, 0.3, F, () => {
+      if (sim.state.ball.owner && sim.state.players[sim.state.ball.owner].team === 'home') return true;
+      expect(sim.state.controlledId).toBe('H7');
+      return false;
+    });
+  });
 });
