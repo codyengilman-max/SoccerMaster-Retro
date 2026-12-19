@@ -11,8 +11,8 @@ export interface CamPoint {
  * across. `tilt` foreshortens the depth axis on screen to suggest a low camera height.
  */
 export const CAMERA_VIEW = {
-  landscapeLength: 32,
-  portraitCross: 22,
+  landscapeLength: 36.5,
+  portraitCross: 25,
   landscapeTilt: 0.5,
   /** Perspective strength: the far screen edge is drawn at about 1 / (1 + perspective) of the anchor size. */
   perspective: 0.3,

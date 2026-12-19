@@ -62,6 +62,10 @@ const REFEREE_KEY = 'ref1:offside';
 const rectOf = (r: Phaser.Geom.Rectangle) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
 import { Button } from './ui/Button';
 import { COACH_OVERLAY_DEPTH, CoachOverlay } from './ui/CoachOverlay';
+import { isCast03Set, type Cast03Action } from '../render/art/cast03';
+import { isCast03Enabled } from '../render/art/cast03Flag';
+import type { Smr12OfficialClip, Smr12PlayerClip } from '../render/art/smr12';
+import { SMR13_EFFECTS, Smr13Effects, ballSpinFrame } from '../render/art/smr13';
 import { PLAYER_ART, PlayerArt, atlasKey } from '../render/art/playerArt';
 import { teamById } from '../game/rankings/teams';
 import { COACH_POSE, SPRITE_CELL, isSpriteClub, type SpriteClub } from '../render/art/spriteSets';
@@ -100,6 +104,8 @@ export interface MatchSceneData {
   /** The story fixture's saved venue id (assigned when the fixture was created; never rerolled here). */
   readonly venueId?: string;
   readonly competition?: 'League' | 'Tournament';
+  /** Actual saved Week 10 Blake transfer state (read-only cosmetic switch between Batavia Blake/reserve and Horizon p8/Blake). */
+  readonly blakeTransferred?: boolean;
 }
 
 /** Team Training camera magnification over the match view (brief: 1.25–1.40×). */
@@ -175,6 +181,22 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   private artDir!: Record<Id, number>;
   private artDist!: Record<Id, number>;
   private artSimTime = 0;
+  private presentClock = 0;
+  private stoppageRef: unknown = null;
+  private stoppageAt = 0;
+  private smr13: Smr13Effects | null = null;
+  private refSprite: Phaser.GameObjects.Image | null = null;
+  private assistantSprite: Phaser.GameObjects.Image | null = null;
+  private refPos: Vec2 = { x: U11_9V9_PITCH.length / 2, y: U11_9V9_PITCH.width / 2 - 4 };
+  private assistantX = U11_9V9_PITCH.length / 2;
+  private officialAction: { kind: 'whistle' | 'offside'; at: number } | null = null;
+  private ballSpinDist = 0;
+  private lastBallPos: Vec2 = { x: U11_9V9_PITCH.length / 2, y: U11_9V9_PITCH.width / 2 };
+  private lastShotBy: { id: Id; at: number } | null = null;
+  private lastSaveBy: { id: Id; at: number } | null = null;
+  private lastFoulVictim: { id: Id; at: number } | null = null;
+  private lastVel: Partial<Record<Id, Vec2>> = {};
+  private plantTurnAt: Partial<Record<Id, number>> = {};
   private devLabels!: Record<Id, Phaser.GameObjects.Text>;
   private ball!: Phaser.GameObjects.Image;
   private menuButton!: Button;
@@ -226,6 +248,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   private opponent: SpriteClub = 'royal_salt';
   /** The fixture's real opponent (directory id) for names in the report; may differ from the kit sheet. */
   private opponentId = 'royal_salt';
+  private blakeTransferred = false;
+  private debugHero: ProtagonistLook | null = null;
   private collector: EvidenceCollector | null = null;
   /** Career player's own actions for the Match Report; read-only, beside the evidence collector. */
   private ledger: MatchLedger | null = null;
@@ -260,8 +284,18 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.venue = data.venue === 'away' ? 'away' : 'home';
     this.venueId = this.returnTo === 'story' && isVenueId(data.venueId) ? data.venueId : null;
     this.competition = data.competition === 'Tournament' ? 'Tournament' : 'League';
-    this.opponent = isSpriteClub(data.opponent) && data.opponent !== 'batavia' ? data.opponent : 'royal_salt';
+    const params = new URLSearchParams(window.location.search);
+    const debug = shouldExposeDebug(window.location);
+    const forcedOpp = debug ? params.get('opponent') : null;
+    this.opponent = isSpriteClub(forcedOpp) && forcedOpp !== 'batavia'
+      ? forcedOpp
+      : isSpriteClub(data.opponent) && data.opponent !== 'batavia'
+        ? data.opponent
+        : 'royal_salt';
     this.opponentId = typeof data.opponent === 'string' && data.opponent !== 'batavia' && (isSpriteClub(data.opponent) || teamById(data.opponent)) ? data.opponent : this.opponent;
+    this.blakeTransferred = data.blakeTransferred === true || (debug && params.get('transferred') === '1');
+    const forcedHero = debug ? params.get('hero') : null;
+    this.debugHero = forcedHero === 'boy' || forcedHero === 'girl' ? forcedHero : null;
     this.navigating = false;
     this.overlayOn = false;
     this.fieldKey = '';
@@ -269,7 +303,6 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.toastMessage = '';
     this.toastPriorityUntil = 0;
     this.toastUntil = 0;
-    const params = new URLSearchParams(window.location.search);
     const seed = Number(params.get('seed') ?? '1') || 1;
     this.labSeed = seed;
     const fromUrl = params.get('formation') as FormationId | null;
@@ -335,7 +368,29 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.art = new PlayerArt(this);
     // Team Training is set up before the art exists; queue Coach Code now.
     if (this.team) this.art.ensure(['coach-code']);
+    this.smr13 = new Smr13Effects(this);
+    this.refSprite = null;
+    this.assistantSprite = null;
+    this.refPos = { x: U11_9V9_PITCH.length / 2, y: U11_9V9_PITCH.width / 2 - 4 };
+    this.assistantX = U11_9V9_PITCH.length / 2;
+    this.officialAction = null;
+    this.ballSpinDist = 0;
+    this.lastBallPos = { ...this.sim.state.ball.pos };
+    this.lastShotBy = null;
+    this.lastSaveBy = null;
+    this.lastFoulVictim = null;
+    this.lastVel = {};
+    this.plantTurnAt = {};
+    if (isCast03Enabled() && !this.team) {
+      this.art.ensureOfficials();
+      this.smr13.ensureLoaded();
+      this.refSprite = this.add.image(0, 0, TEXTURES.ball).setVisible(false).setName('official-ref');
+      this.assistantSprite = this.add.image(0, 0, TEXTURES.ball).setVisible(false).setName('official-assistant');
+    }
     this.artSimTime = 0;
+    this.presentClock = 0;
+    this.stoppageRef = null;
+    this.stoppageAt = 0;
     this.setRosterLooks(null);
     this.artDir = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => [id, id.startsWith('H') ? 0 : 4])) as Record<Id, number>;
     this.artDist = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => [id, 0])) as Record<Id, number>;
@@ -1070,6 +1125,17 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.stageTeamSituation();
     this.snapCamera();
     this.lastSeq = 0;
+    this.officialAction = null;
+    this.lastShotBy = null;
+    this.lastSaveBy = null;
+    this.lastFoulVictim = null;
+    this.lastVel = {};
+    this.plantTurnAt = {};
+    this.ballSpinDist = 0;
+    this.lastBallPos = { ...this.sim.state.ball.pos };
+    this.stoppageRef = null;
+    this.stoppageAt = this.presentClock;
+    this.smr13?.clearActive();
     this.newCoachSession();
     this.coachOverlay.setSuspended(false);
     this.showPanel(false);
@@ -1105,10 +1171,10 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const result = match.matchResult(s);
     const title = mode === 'halftime' ? 'Half-time' : result === 'win' ? 'Full-time — you win!' : result === 'draw' ? 'Full-time — a draw' : 'Full-time — you lose';
     const lines = [
-      `Home ${s.score.home} – ${s.score.away} Away`,
+      `${this.teamLabel('home')} ${s.score.home} – ${s.score.away} ${this.teamLabel('away')}`,
       `Shots ${st.shots.home}–${st.shots.away} · Passes ${st.passes.home}–${st.passes.away} · Saves ${st.saves.home}–${st.saves.away}`,
       mode === 'halftime'
-        ? 'Away kicks off the second half. Teams keep the same ends.'
+        ? `${this.teamLabel('away')} kicks off the second half. Teams keep the same ends.`
         : this.collector
           ? 'Your game moments from this match are saved to Home Training.'
           : 'Play again for a new match, or go back to the menu.',
@@ -1227,6 +1293,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
 
   private handleResize(size: Phaser.Structs.Size): void {
     this.cancelInput('orientation change');
+    this.smr13?.clearActive();
     this.layout(size.width, size.height);
     if (this.pad) this.handlePad(this.pad.layout(size.width, size.height));
     if (this.team) this.showTeamButtons();
@@ -1466,11 +1533,12 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
 
   /** Cosmetic roster looks (stable per side + slot); the career player shows the chosen boy/girl presentation. */
   private setRosterLooks(protagonist: { id: Id; look: ProtagonistLook } | null): void {
-    const slot = protagonist ? this.sim.state.players[protagonist.id].slot : -1;
+    const effective = protagonist ?? (this.debugHero ? { id: 'H8' as Id, look: this.debugHero } : null);
+    const slot = effective ? this.sim.state.players[effective.id].slot : -1;
     // Team Training: Batavia's blue training kit against teammates in the orange match kit.
     const training = this.team !== null;
-    const home = sideLooks('home', protagonist ? { slot, look: protagonist.look } : null, { club: 'batavia', kit: training ? 'training' : 'match' });
-    const away = sideLooks('away', null, { club: training ? 'batavia' : this.opponent, kit: 'match', practice: training });
+    const home = sideLooks('home', effective ? { slot, look: effective.look } : null, { club: 'batavia', kit: training ? 'training' : 'match', transferred: this.blakeTransferred });
+    const away = sideLooks('away', null, { club: training ? 'batavia' : this.opponent, kit: 'match', practice: training, transferred: this.blakeTransferred });
     this.looks = Object.fromEntries(MATCH_PLAYER_IDS.map((id) => {
       const p = this.sim.state.players[id];
       return [id, (p.team === 'home' ? home : away)[p.slot]!];
@@ -1479,28 +1547,61 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   }
 
   /** Pick a frame from what the sim says the player is doing. Read-only: the sim never sees art state. */
-  private artFrame(id: Id, L: PitchLayout, simDt: number): readonly [PoseKind, number, number] {
+  private artFrame(id: Id, L: PitchLayout, simDt: number): readonly [PoseKind, number, number, Cast03Action, number] {
     const s = this.sim.state;
     const p = s.players[id];
     const speed = Math.hypot(p.vel.x, p.vel.y);
     const pad = s.pad;
     let kind: PoseKind = speed > 0.6 ? 'run' : 'idle';
+    let action: Cast03Action = speed > 0.6 ? 'run' : 'idle';
+    let progress = 0;
     let heading: Vec2 | null = speed > 0.6 ? p.vel : id === s.controlledId && pad.actor === id ? pad.facing : null;
     if (pad.actor === id && (pad.phase === 'slideStart' || pad.phase === 'slideActive' || pad.phase === 'slideRecovery')) {
       kind = 'slide';
+      action = p.isKeeper ? 'dive' : 'slide';
+      progress = pad.phase === 'slideStart' ? 0.15 : pad.phase === 'slideActive' ? 0.55 : 0.9;
       heading = pad.slideDir ?? heading;
     } else if (pad.actor === id && (pad.phase === 'tackleStart' || pad.phase === 'tackleActive')) {
-      // A standing tackle is a step-in poke on the feet: the kick pose, along the tackle.
       kind = 'kick';
+      action = p.isKeeper ? 'collect' : 'standingTackle';
+      progress = pad.phase === 'tackleStart' ? 0.25 : 0.75;
       heading = pad.slideDir ?? heading;
     } else {
       for (let i = s.events.length - 1; i >= 0; i--) {
         const e = s.events[i]!;
-        if (s.simTime - e.at > 0.5) break;
+        const age = s.simTime - e.at;
+        if (age > 0.5) break;
         if (e.by !== id) continue;
-        if (p.isKeeper && (e.type === 'saved' || e.type === 'parried')) { kind = 'dive'; break; }
-        if (s.simTime - e.at <= 0.25 && (e.type === 'pass' || e.type === 'shot' || e.type === 'distributed' || e.type === 'slide')) {
-          kind = e.type === 'slide' ? 'slide' : 'kick';
+        if (p.isKeeper && e.type === 'parried') { kind = 'dive'; action = 'dive'; progress = Math.min(1, age / 0.4); break; }
+        if (p.isKeeper && e.type === 'saved') { kind = 'dive'; action = 'collect'; progress = Math.min(1, age / 0.4); break; }
+        if (p.isKeeper && e.type === 'distributed' && age <= 0.35) {
+          kind = 'kick';
+          action = e.detail?.includes('throw') ? 'throwBall' : 'punt';
+          progress = Math.min(1, age / 0.35);
+          break;
+        }
+        if (age <= 0.32 && e.type === 'shot') {
+          kind = 'kick';
+          action = e.detail?.includes('quick') ? 'quickShot' : 'shot';
+          progress = Math.min(1, age / 0.32);
+          break;
+        }
+        if (age <= 0.28 && e.type === 'pass') {
+          kind = 'kick';
+          action = 'pass';
+          progress = Math.min(1, age / 0.28);
+          break;
+        }
+        if (age <= 0.28 && e.type === 'standing') {
+          kind = 'kick';
+          action = 'standingTackle';
+          progress = Math.min(1, age / 0.28);
+          break;
+        }
+        if (age <= 0.35 && e.type === 'slide') {
+          kind = 'slide';
+          action = p.isKeeper ? 'dive' : 'slide';
+          progress = Math.min(1, age / 0.35);
           break;
         }
       }
@@ -1510,7 +1611,245 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       this.artDir[id] = dirFromScreen(v.x, v.y);
     }
     this.artDist[id] = (this.artDist[id] + speed * simDt) % 1000;
-    return [kind, this.artDir[id], Math.floor(this.artDist[id] / 0.55)];
+    return [kind, this.artDir[id], Math.floor(this.artDist[id] / 0.55), action, progress];
+  }
+
+  /** Presentation-only SMR12/SMR13 triggers derived strictly from real sim events (never invents gameplay events). */
+  private handlePresentationEvent(e: match.MatchEvent): void {
+    const s = this.sim.state;
+    const L = this.pitchLayout;
+    if (!L) return;
+    const playerH = Phaser.Math.Clamp(L.scale * 2.1, 22, 100);
+    const bp = toScreen(L, s.ball.pos);
+    const bk = depthScaleAt(L, bp.y);
+    const fxScale = (playerH * bk) / 100;
+    const actor = e.by ? s.players[e.by] : null;
+    const sp = actor ? toScreen(L, actor.pos) : bp;
+    const sk = depthScaleAt(L, sp.y);
+    const actorFxScale = (playerH * sk) / 100;
+
+    switch (e.type) {
+      case 'pass':
+      case 'shot':
+      case 'distributed': {
+        this.smr13?.spawn('strikeTurf', sp.x, sp.y, actorFxScale * 0.9, 99 + sp.y, { flipX: actor ? actor.vel.x < 0 : false });
+        this.smr13?.spawn('boot', bp.x, bp.y - playerH * bk * 0.15, fxScale * 0.7, 101 + bp.y);
+        if (e.type === 'shot' && e.by) this.lastShotBy = { id: e.by, at: this.presentClock };
+        break;
+      }
+      case 'slide': {
+        this.smr13?.spawn('slideGrass', sp.x, sp.y, actorFxScale, 99 + sp.y, { flipX: actor ? actor.vel.x < 0 : false });
+        break;
+      }
+      case 'standing':
+      case 'tackle': {
+        this.smr13?.spawn('boot', bp.x, bp.y - playerH * bk * 0.15, fxScale * 0.65, 101 + bp.y);
+        break;
+      }
+      case 'saved':
+      case 'parried': {
+        this.smr13?.spawn('glove', bp.x, bp.y - playerH * bk * 0.25, fxScale * 0.75, 101 + bp.y);
+        if (e.type === 'saved' && e.by) this.lastSaveBy = { id: e.by, at: s.simTime };
+        this.venueLayer?.reactNearMiss();
+        break;
+      }
+      case 'goal': {
+        const P = U11_9V9_PITCH;
+        const awayScored = e.detail.startsWith('away');
+        const gx = awayScored ? -0.9 : P.length + 0.9;
+        const gy = Phaser.Math.Clamp(s.ball.pos.y, P.width / 2 - P.goalWidth / 2 + 0.5, P.width / 2 + P.goalWidth / 2 - 0.5);
+        const gp = toScreen(L, { x: gx, y: gy });
+        const gk = depthScaleAt(L, gp.y);
+        this.smr13?.spawn('ripple', gp.x, gp.y - playerH * gk * 0.3, (playerH * gk) / 85, 100 + gp.y + 1, { fadeOut: true });
+        this.officialAction = { kind: 'whistle', at: this.presentClock };
+        break;
+      }
+      case 'foul': {
+        this.officialAction = { kind: 'whistle', at: this.presentClock };
+        this.venueLayer?.reactDecision();
+        // Identify fouled opponent closest to the ball for stumble -> getUp presentation
+        const offenderTeam = actor?.team;
+        let victim: Id | null = null;
+        let best = 1e9;
+        for (const pid of MATCH_PLAYER_IDS) {
+          const pl = s.players[pid];
+          if (offenderTeam && pl.team === offenderTeam) continue;
+          const d = Math.hypot(pl.pos.x - s.ball.pos.x, pl.pos.y - s.ball.pos.y);
+          if (d < best) { best = d; victim = pid; }
+        }
+        if (victim && best < 6) this.lastFoulVictim = { id: victim, at: this.presentClock };
+        break;
+      }
+      case 'offside': {
+        this.officialAction = { kind: 'offside', at: this.presentClock };
+        this.venueLayer?.reactDecision();
+        break;
+      }
+      case 'out': {
+        if (this.lastShotBy && this.presentClock - this.lastShotBy.at < 2.4) this.venueLayer?.reactNearMiss();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** Select an SMR12 extension clip when the player's current state/event maps to one (lateral base poses stay on Cast 03). */
+  private pickSmr12Clip(
+    id: Id,
+    dir: number,
+    baseAction: Cast03Action,
+  ): { clip: Smr12PlayerClip; age: number; loop: boolean; holdLast: boolean; driveBall: boolean } | null {
+    const s = this.sim.state;
+    const p = s.players[id];
+    const st = s.stoppage;
+
+    // 1. Throw-in taker holds ball via ballPx during set-piece setup until actual release
+    if (!p.isKeeper && s.setPiece?.kind === 'throwIn' && s.setPiece.taker === id) {
+      const age = Math.max(0, s.simTime - s.setPiece.since);
+      return { clip: 'throwIn', age, loop: false, holdLast: true, driveBall: s.ball.owner === id };
+    }
+
+    // 2. Keeper holdScan ONLY after an actual secured save while holding the ball
+    if (p.isKeeper && s.ball.owner === id && this.lastSaveBy?.id === id) {
+      const age = s.simTime - this.lastSaveBy.at;
+      if (age >= 0.35 && age < 3.5) {
+        return { clip: 'holdScan', age: age - 0.35, loop: true, holdLast: false, driveBall: true };
+      }
+    }
+
+    // 3. Vertical actions (up = dir 6, down = dir 2); lateral actions remain on Cast 03 base sheets
+    const isUp = dir === 6;
+    const isDown = dir === 2;
+    if (p.isKeeper && baseAction === 'dive' && (isUp || isDown)) {
+      const recent = this.recentEventAge(id, 'parried', 0.5) ?? this.recentEventAge(id, 'saved', 0.5);
+      if (recent !== null) return { clip: isUp ? 'diveUp' : 'diveDown', age: recent, loop: false, holdLast: true, driveBall: false };
+    }
+    if (!p.isKeeper && (isUp || isDown)) {
+      if (baseAction === 'shot' || baseAction === 'quickShot') {
+        const recent = this.recentEventAge(id, 'shot', 0.42);
+        if (recent !== null) return { clip: isUp ? 'shotUp' : 'shotDown', age: recent, loop: false, holdLast: false, driveBall: false };
+      }
+      if (baseAction === 'pass') {
+        const recent = this.recentEventAge(id, 'pass', 0.38);
+        if (recent !== null) return { clip: isUp ? 'passUp' : 'passDown', age: recent, loop: false, holdLast: false, driveBall: false };
+      }
+    }
+
+    if (p.isKeeper) return null;
+
+    // 4. Foul victim stumble -> getUp (uses presentClock so animation plays during stoppage)
+    if (this.lastFoulVictim?.id === id) {
+      const age = this.presentClock - this.lastFoulVictim.at;
+      if (age >= 0 && age < 0.4) return { clip: 'stumble', age, loop: false, holdLast: true, driveBall: false };
+      if (age >= 0.4 && age < 1.07) return { clip: 'getUp', age: age - 0.4, loop: false, holdLast: false, driveBall: false };
+    }
+
+    // 5. First touch on received pass
+    const recvAge = this.recentEventAge(id, 'received', 0.34);
+    if (recvAge !== null) return { clip: 'firstTouch', age: recvAge, loop: false, holdLast: false, driveBall: false };
+
+    // 6. Goal celebration / missed shot / walkBack during stoppages (uses presentClock since simTime pauses and vel is zeroed in tickStopped)
+    if (st?.reason === 'goal') {
+      const age = Math.max(0, this.presentClock - this.stoppageAt);
+      if (st.scorer === p.team) {
+        if (age < 1.1) return { clip: 'goal', age, loop: false, holdLast: true, driveBall: false };
+        return { clip: 'walkBack', age: age - 1.1, loop: true, holdLast: false, driveBall: false };
+      }
+      if (age >= 0.3) return { clip: 'walkBack', age: age - 0.3, loop: true, holdLast: false, driveBall: false };
+    }
+    if (st?.reason === 'out' && this.lastShotBy?.id === id) {
+      const age = this.presentClock - this.lastShotBy.at;
+      if (age >= 0.35 && age < 1.55) return { clip: 'miss', age: age - 0.35, loop: false, holdLast: true, driveBall: false };
+    }
+    if (st && Math.hypot(p.vel.x, p.vel.y) > 0.5 && st.taker !== id) {
+      return { clip: 'walkBack', age: this.presentClock, loop: true, holdLast: false, driveBall: false };
+    }
+
+    // 7. Hard reversal plantTurn
+    const prev = this.lastVel[id];
+    const speed = Math.hypot(p.vel.x, p.vel.y);
+    if (prev && speed > 3.2) {
+      const prevSpeed = Math.hypot(prev.x, prev.y);
+      if (prevSpeed > 3.2 && (prev.x * p.vel.x + prev.y * p.vel.y) / (prevSpeed * speed) < -0.7) {
+        this.plantTurnAt[id] = s.simTime;
+      }
+    }
+    this.lastVel[id] = { x: p.vel.x, y: p.vel.y };
+    const ptAt = this.plantTurnAt[id];
+    if (ptAt !== undefined) {
+      const age = s.simTime - ptAt;
+      if (age >= 0 && age < 0.31) return { clip: 'plantTurn', age, loop: false, holdLast: false, driveBall: false };
+    }
+
+    // 8. Shield (coach protect intent) / Call (coach support/run intent while off-ball)
+    if (s.coachIntent?.playerId === id) {
+      if (s.coachIntent.kind === 'protect' && s.ball.owner === id && speed < 1.2) {
+        return { clip: 'shield', age: s.simTime, loop: true, holdLast: false, driveBall: false };
+      }
+      if ((s.coachIntent.kind === 'support' || s.coachIntent.kind === 'run') && s.ball.owner !== id && speed < 1.0) {
+        return { clip: 'call', age: s.simTime, loop: true, holdLast: false, driveBall: false };
+      }
+    }
+
+    return null;
+  }
+
+  private recentEventAge(id: Id, type: match.MatchEventType, maxAge: number): number | null {
+    const s = this.sim.state;
+    for (let i = s.events.length - 1; i >= 0; i--) {
+      const e = s.events[i]!;
+      const age = s.simTime - e.at;
+      if (age > maxAge) return null;
+      if (e.by === id && e.type === type) return age;
+    }
+    return null;
+  }
+
+  /** Update main referee and far-touchline assistant referee using SMR12/officials.webp. */
+  private updateOfficials(L: PitchLayout, playerH: number, simDt: number): void {
+    if (!isCast03Enabled() || this.team || !this.refSprite || !this.assistantSprite) return;
+    const s = this.sim.state;
+    const P = U11_9V9_PITCH;
+    // Main referee tracks play laterally in the middle corridor without blocking the ball
+    const targetRefX = Phaser.Math.Clamp(s.ball.pos.x - 4, 8, P.length - 8);
+    const targetRefY = Phaser.Math.Clamp(s.ball.pos.y < P.width / 2 ? s.ball.pos.y + 7 : s.ball.pos.y - 7, 5, P.width - 5);
+    const rdx = targetRefX - this.refPos.x;
+    const rdy = targetRefY - this.refPos.y;
+    const rDist = Math.hypot(rdx, rdy);
+    const rStep = Math.min(rDist, 6.5 * simDt);
+    if (rDist > 0.25 && simDt > 0) {
+      this.refPos = {
+        x: this.refPos.x + (rdx / rDist) * rStep,
+        y: this.refPos.y + (rdy / rDist) * rStep,
+      };
+    }
+    const refScreen = toScreen(L, this.refPos);
+    const refK = depthScaleAt(L, refScreen.y);
+    const refVec = pitchVectorToScreen(L, { x: rdx, y: rdy });
+    const refDir = rDist > 0.3 ? dirFromScreen(refVec.x, refVec.y) : 0;
+    const refWhistle = this.officialAction?.kind === 'whistle' && this.presentClock - this.officialAction.at >= 0 && this.presentClock - this.officialAction.at < 1.5;
+    const refClip: Smr12OfficialClip = refWhistle ? 'whistle' : 'refRun';
+    const refAge = refWhistle ? this.presentClock - this.officialAction!.at : rDist > 0.3 ? this.presentClock : 0;
+    if (this.art.applyOfficial(this.refSprite, refClip, refAge, refDir, playerH, refK, !refWhistle, refWhistle)) {
+      this.refSprite.setPosition(refScreen.x, refScreen.y).setDepth(100 + refScreen.y);
+    }
+
+    // Assistant referee patrols the far touchline tracking the deepest attacking line
+    const targetAx = Phaser.Math.Clamp(s.ball.pos.x, 4, P.length - 4);
+    const adx = targetAx - this.assistantX;
+    const aStep = Math.min(Math.abs(adx), 7.5 * simDt);
+    if (Math.abs(adx) > 0.25 && simDt > 0) this.assistantX += Math.sign(adx) * aStep;
+    const aScreen = toScreen(L, { x: this.assistantX, y: -1.4 });
+    const aK = depthScaleAt(L, aScreen.y);
+    const aVec = pitchVectorToScreen(L, { x: adx, y: 0 });
+    const aDir = Math.abs(adx) > 0.3 ? dirFromScreen(aVec.x, aVec.y) : 0;
+    const aOffside = this.officialAction?.kind === 'offside' && this.presentClock - this.officialAction.at >= 0 && this.presentClock - this.officialAction.at < 1.8;
+    const aClip: Smr12OfficialClip = aOffside ? 'offside' : 'assistantRun';
+    const aAge = aOffside ? this.presentClock - this.officialAction!.at : Math.abs(adx) > 0.3 ? this.presentClock : 0;
+    if (this.art.applyOfficial(this.assistantSprite, aClip, aAge, aDir, playerH, aK, !aOffside, aOffside)) {
+      this.assistantSprite.setPosition(aScreen.x, aScreen.y).setDepth(100 + aScreen.y);
+    }
   }
 
   /** Regular matches: this location and game type's venue, or a reported gap (never guessed). `?debug&venue=<id>` previews one. */
@@ -1529,6 +1868,12 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
   private handleShutdown(): void {
     this.venueLayer?.destroy();
     this.venueLayer = null;
+    this.smr13?.destroy();
+    this.smr13 = null;
+    this.refSprite?.destroy();
+    this.refSprite = null;
+    this.assistantSprite?.destroy();
+    this.assistantSprite = null;
     for (const id of ['goal-banner', 'referee-foul']) if (this.textures.exists(artTextureKey(id))) this.textures.remove(artTextureKey(id));
     this.eventArt = null;
     if (this.textures.exists(REFEREE_KEY)) this.textures.remove(REFEREE_KEY);
@@ -1692,6 +2037,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
         if (e.type === 'goal') this.venueLayer.react({ id: `goal:${e.seq}`, type: 'goal', team: e.detail.startsWith('away') ? 'away' : 'home' });
         else if (e.type === 'saved' || e.type === 'parried') this.venueLayer.react({ id: `save:${e.seq}`, type: 'save', team: e.by?.startsWith('A') ? 'away' : 'home' });
       }
+      if (isCast03Enabled() && !this.team) this.handlePresentationEvent(e);
       switch (e.type) {
         case 'pass':
           break;
@@ -1916,6 +2262,24 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     return { x: width - EDGE - w, y: height - EDGE - h - 14, width: w, height: h };
   }
 
+  private teamLabel(side: 'home' | 'away'): string {
+    if (side === 'home') return 'FC Batavia';
+    return teamById(this.opponentId)?.name ?? clubDisplayName(this.opponentId, {});
+  }
+
+  private minimapColor(team: 'home' | 'away'): number {
+    if (team === 'home') return PALETTE.mustard;
+    switch (this.opponentId) {
+      case 'next_horizon': return 0x26a65b;
+      case 'royal_salt': return 0xc0392b;
+      case 'valley_rising': return 0xf4f1ea;
+      case 'desert_tuzon': return 0xd96b27;
+      case 'sol_vista': return 0x2980b9;
+      case 'dynamics': return 0x2b6cb0;
+      default: return PALETTE.blue;
+    }
+  }
+
   private drawMinimap(g: Phaser.GameObjects.Graphics): void {
     const s = this.sim.state;
     const P = U11_9V9_PITCH;
@@ -1939,7 +2303,11 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     for (const id of MATCH_PLAYER_IDS) {
       const p = s.players[id];
       const q = at(p.pos);
-      g.fillStyle(p.team === 'home' ? PALETTE.tomato : PALETTE.blue, 1).fillCircle(q.x, q.y, id === s.controlledId ? 2.6 : 1.8);
+      const col = this.minimapColor(p.team);
+      if (id === s.controlledId) {
+        g.fillStyle(PALETTE.cream, 1).fillCircle(q.x, q.y, 3.2);
+      }
+      g.fillStyle(col, 1).fillCircle(q.x, q.y, id === s.controlledId ? 2.2 : 1.8);
     }
     const b = at(s.ball.pos);
     g.fillStyle(PALETTE.cream, 1).fillCircle(b.x, b.y, 2.2);
@@ -1959,8 +2327,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.scoreText.setFontSize(compact ? 13 : 15).setPosition(portrait ? width - EDGE - (width - EDGE * 2 - bw * 2 - 6) / 2 + 0 : width / 2, y1);
     if (portrait) this.scoreText.setOrigin(1, 0.5).setPosition(width - EDGE, y1);
     else this.scoreText.setOrigin(0.5, 0.5);
-    // Team Training: the objective wraps in the space right of Back/Pause, never under them.
-    this.scoreText.setWordWrapWidth(this.team ? (portrait ? Math.max(120, width - EDGE * 3 - bw * 2) : Math.max(160, width - EDGE * 4 - bw * 4)) : 10_000, true);
+    // Wrap score/objective text in the space right of Back/Pause (portrait) or between controls (landscape), never under them.
+    this.scoreText.setWordWrapWidth(portrait ? Math.max(110, width - EDGE * 3 - bw * 2 - 6) : Math.max(160, width - EDGE * 4 - bw * 4), true);
     const help = portrait ? HELP_PAD.replaceAll('  |  ', '\n') : HELP_PAD;
     // Landscape keeps the tip line clear of the bottom-right minimap.
     const mmLeft = orientationOf({ width, height }) === 'portrait' ? width : this.minimapRect().x;
@@ -2061,17 +2429,23 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     g.clear();
     this.fieldTop.clear();
     const pal = this.venueLayer?.palette;
+    const paletteGround = this.venueLayer?.paletteGround === true && !this.team;
     g.fillStyle(pal ? pal.desert : PALETTE.track, 1);
     g.fillRect(0, 0, width, height);
     if (this.team) this.drawTrainingVenue(g, L, P);
-    g.fillStyle(pal ? pal.runoff : PALETTE.surround, 1);
-    g.fillPoints(quadToScreen(L, pal ? { x: -3, y: -3, width: P.length + 6, height: P.width + 6 } : { x: -3, y: -2, width: P.length + 6, height: P.width + 4 }), true);
-    const stripes = 15;
-    // Over a venue's grass material the stripes only tint it; the plain field paints them solid.
+    // Venues05 palette ground pass draws desert, path, runoff, 15 mow bands, and sideline accents directly.
     const top = venue ? this.fieldTop : g;
-    for (let i = 0; i < stripes; i++) {
-      top.fillStyle(i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassDark, venue ? 0.14 : 1);
-      top.fillPoints(quadToScreen(L, { x: (i * P.length) / stripes, y: 0, width: P.length / stripes, height: P.width }), true);
+    if (paletteGround && this.venueLayer) {
+      this.venueLayer.drawGround(g, L);
+    } else {
+      g.fillStyle(pal ? pal.runoff : PALETTE.surround, 1);
+      g.fillPoints(quadToScreen(L, pal ? { x: -3, y: -3, width: P.length + 6, height: P.width + 6 } : { x: -3, y: -2, width: P.length + 6, height: P.width + 4 }), true);
+      const stripes = 15;
+      // Over a venue's grass material the stripes only tint it; the plain field paints them solid.
+      for (let i = 0; i < stripes; i++) {
+        top.fillStyle(i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassDark, venue ? 0.14 : 1);
+        top.fillPoints(quadToScreen(L, { x: (i * P.length) / stripes, y: 0, width: P.length / stripes, height: P.width }), true);
+      }
     }
     const lw = Math.max(2, L.scale * 0.2);
     const line = (points: readonly Vec2[]): void => {
@@ -2191,22 +2565,47 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     // Run cycle advances with sim time, so pauses, Coach cards and slow motion freeze/slow it with play.
     const simDt = Phaser.Math.Clamp(s.simTime - this.artSimTime, 0, 0.1);
     this.artSimTime = s.simTime;
+    if (!s.paused) this.presentClock += Math.min(dt, 0.1);
+    if (s.stoppage !== this.stoppageRef) {
+      this.stoppageRef = s.stoppage;
+      this.stoppageAt = this.presentClock;
+    }
+    const ballStep = Math.hypot(s.ball.pos.x - this.lastBallPos.x, s.ball.pos.y - this.lastBallPos.y);
+    if (!s.paused && ballStep > 0.005 && ballStep < 15) this.ballSpinDist += ballStep;
+    this.lastBallPos = { x: s.ball.pos.x, y: s.ball.pos.y };
+
+    let heldBallPos: { x: number; y: number; depth: number } | null = null;
     for (const id of MATCH_PLAYER_IDS) {
       const p = s.players[id];
       const sp = toScreen(L, p.pos);
       const img = this.sprites[id];
       const k = depthScaleAt(L, sp.y);
-      const [kind, dir, pose] = this.artFrame(id, L, simDt);
-      this.art.apply(img, this.looks[id], kind, dir, pose, playerH, k).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setAngle(0);
+      const [kind, dir, pose, action, progress] = this.artFrame(id, L, simDt);
+      const smr12 = isCast03Enabled() && !this.team ? this.pickSmr12Clip(id, dir, action) : null;
+      let appliedSmr12 = false;
+      if (smr12) {
+        const res = this.art.applySmr12(img, this.looks[id], smr12.clip, smr12.age, dir, playerH, k, smr12.loop, smr12.holdLast);
+        if (res.applied) {
+          appliedSmr12 = true;
+          img.setPosition(sp.x, sp.y).setDepth(100 + sp.y).setAngle(0);
+          if (res.ballOffset && smr12.driveBall) {
+            heldBallPos = { x: sp.x + res.ballOffset.dx, y: sp.y + res.ballOffset.dy, depth: 100 + sp.y + 0.6 };
+          }
+        }
+      }
+      if (!appliedSmr12) {
+        this.art.apply(img, this.looks[id], kind, dir, pose, playerH, k, action, progress).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setAngle(0);
+      }
       // The away keeper tint only distinguishes the drawn placeholder keepers; owner art has its own kit.
       if (id === 'A1') {
-        if (img.texture.key.startsWith('spr2:')) img.clearTint();
+        if (img.texture.key.startsWith('spr2:') || isCast03Set(img.texture.key) || img.texture.key.startsWith('smr12:')) img.clearTint();
         else img.setTint(0xb7d3ff);
       }
       const e = ellipse(p.pos, 0.85);
       u.fillStyle(PALETTE.shadow, 0.3);
       u.fillEllipse(e.x, e.y, e.w, e.h);
     }
+    this.updateOfficials(L, playerH, simDt);
     // The user's player: ring (bright while he has the ball) and a marker over the head.
     const ctrl = s.players[s.controlledId];
     const ring = ellipse(ctrl.pos, 1.4);
@@ -2218,7 +2617,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const head = toScreen(L, ctrl.pos);
     // Above the oversized sprite's visible head, not the old placeholder height.
     const headK = depthScaleAt(L, head.y);
-    const top = head.y - playerH * headK * PLAYER_ART.bodyScale - 5;
+    const headScale = isCast03Set(this.looks[s.controlledId]?.set) ? 1 : PLAYER_ART.bodyScale;
+    const top = head.y - playerH * headK * headScale - 5;
     const tri = Math.max(6, playerH * headK * 0.16);
     o.fillStyle(PALETTE.mustard, hasBall ? 1 : 0.5);
     o.lineStyle(2, PALETTE.ink, 1);
@@ -2237,7 +2637,36 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     u.fillStyle(PALETTE.shadow, 0.35);
     u.fillEllipse(be.x, be.y, be.w, be.h);
     const bk = depthScaleAt(L, bp.y);
-    this.ball.setScale((ballSize * bk) / BALL_TEXTURE_SIZE.width).setPosition(bp.x, bp.y - ballSize * bk * 0.45).setDepth(100 + bp.y + 0.5);
+    if (isCast03Enabled() && !this.team && this.smr13?.has('spin')) {
+      this.ball
+        .setTexture(SMR13_EFFECTS.spin.key, ballSpinFrame(this.ballSpinDist))
+        .setOrigin(0.5, 0.5)
+        .setScale((ballSize * bk) / SMR13_EFFECTS.spin.frameWidth);
+    } else {
+      if (this.ball.texture.key !== TEXTURES.ball) this.ball.setTexture(TEXTURES.ball).setOrigin(0.5, 0.5);
+      this.ball.setScale((ballSize * bk) / BALL_TEXTURE_SIZE.width);
+    }
+    if (heldBallPos) {
+      this.ball.setPosition(heldBallPos.x, heldBallPos.y).setDepth(heldBallPos.depth);
+    } else {
+      this.ball.setPosition(bp.x, bp.y - ballSize * bk * 0.45).setDepth(100 + bp.y + 0.5);
+    }
+
+    if (isCast03Enabled() && !this.team && this.smr13) {
+      const P = U11_9V9_PITCH;
+      const cornerCoords = [
+        { x: 0, y: 0 },
+        { x: P.length, y: 0 },
+        { x: 0, y: P.width },
+        { x: P.length, y: P.width },
+      ].map((c) => {
+        const sc = toScreen(L, c);
+        const ck = depthScaleAt(L, sc.y);
+        return { x: sc.x, y: sc.y, scale: (playerH * ck * 0.85) / SMR13_EFFECTS.flag.frameHeight };
+      });
+      this.smr13.updateCornerFlags(cornerCoords, this.presentClock);
+      this.smr13.tick(s.paused ? 0 : dt);
+    }
 
     this.drawAimGuide(playerH);
     this.drawCoach(playerH);
@@ -2461,7 +2890,7 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
       const left = t.observer ? Math.ceil(t.observer.remaining(s)) : null;
       const n = t.situations.length;
       this.scoreText.setText(`Team Training\n${sit ? sit.title : 'Loading…'}${n ? `${this.scale.height > this.scale.width ? '\n' : ' · '}Attempt ${Math.min(t.index + 1, n)}/${n}` : ''}${left !== null ? ` · 0:${String(left).padStart(2, '0')}` : ''}`);
-    } else this.scoreText.setText(`Home ${s.score.home} – ${s.score.away} Away${tags}`);
+    } else this.scoreText.setText(`${this.teamLabel('home')} ${s.score.home} – ${s.score.away} ${this.teamLabel('away')}${tags}`);
     if (s.timeScale < 1 && s.timeScale > 0) {
       g.lineStyle(8, PALETTE.cream, 0.55);
       g.strokeRect(4, 4, width - 8, height - 8);
@@ -2469,10 +2898,12 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     const st = s.stoppage;
     let banner = '';
     if (s.phase === 'stopped' && st) {
+      const scorerName = st.scorer === 'home' ? this.teamLabel('home') : this.teamLabel('away');
+      const restartName = st.restartTeam === 'home' ? this.teamLabel('home') : this.teamLabel('away');
       banner =
         st.reason === 'goal'
-          ? `GOAL! ${st.scorer === 'home' ? 'Home' : 'Away'} scores — ${s.clock ? `kick-off to ${st.restartTeam === 'home' ? 'Home' : 'Away'}` : 'sandbox restart'}`
-          : restartBanner(st.reason, st.restart, st.restartTeam === 'home' ? 'Home' : 'Away');
+          ? `GOAL! ${scorerName} scores — ${s.clock ? `kick-off to ${restartName}` : 'sandbox restart'}`
+          : restartBanner(st.reason, st.restart, restartName);
     } else if (s.phase === 'kickoff') {
       const kickoffs = s.clock ? ['Kick-off…', 'Second-half kick-off…', 'Restart…'] : ['Sandbox kick-off…', 'Sandbox kick-off…', 'Sandbox restart…'];
       const second = s.clock?.half === 2 && s.clock.elapsed === 0;

@@ -9,6 +9,13 @@ import { DEV_CONFIG } from '../career/development';
 import type { CareerSave } from '../career/state';
 import { seasonWeek } from '../season/calendar';
 import type { CompetitorId } from '../jungle/sim';
+import type { StoryState } from './runtime';
+
+/** True only after the saved Week 8–10 Blake transfer event has actually resolved to Next Horizon. */
+export function hasBlakeTransferred(story: StoryState | null | undefined): boolean {
+  if (!story) return false;
+  return Object.values(story.runs).some((r) => r.adapter === 'blake_transfer' && r.state === 'resolved' && r.detail === 'next_horizon');
+}
 
 export type HomeLearningDetail = 'completed' | 'partial' | 'none' | 'unknown';
 export type TrainingLogDetail = 'above' | 'below' | 'within' | 'unknown';

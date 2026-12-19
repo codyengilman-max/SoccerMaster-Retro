@@ -375,7 +375,7 @@ function planAttack(
           taken[n++] = t;
           continue;
         }
-        target = tv(Math.min(anchor.x, deepestOpp - 0.5), anchor.y);
+        target = tv(Math.min(anchor.x, deepestOpp - 1.0), anchor.y);
         why = 'depth: pin their line, stay onside';
         break;
       }
@@ -484,13 +484,21 @@ function planDefence(ctx: AiContext, team: TeamId, B: Vec2, oppOutfield: readonl
   const players = outfield(s, team);
 
   const a = s.defense[team];
+  // When the user's controlled defender is already pressing close to the ball, treat them as 1st defender so AI
+  // teammates naturally assume 2nd-defender cover and 3rd-defender balance instead of double-swarming the ball.
+  const userCtrl = team === 'home' ? s.players[s.controlledId] : null;
+  const userPressing =
+    !!userCtrl &&
+    !userCtrl.isKeeper &&
+    distance(tt(team, userCtrl.pos, T), B) < 6.0 &&
+    tt(team, userCtrl.pos, T).x <= B.x + 2.0;
   PICK.s = s;
   PICK.T = T;
   PICK.team = team;
   PICK.B = B;
   PICK.kind = 'press';
   PICK.spot = pressSpot;
-  a.presserId = pickCommitted(s, players, null, a.presserId, a.until, D);
+  a.presserId = userPressing ? userCtrl!.id : pickCommitted(s, players, null, a.presserId, a.until, D);
   // Cover: second player between the ball and goal, toward the most dangerous nearby opponent.
   // Deepest opponent 2-18 yd from the ball (first one wins a tie, as the stable sort did).
   let danger: Vec2 | undefined;

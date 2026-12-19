@@ -52,17 +52,27 @@ export const MATCH_TUNING = {
    * loose-ball chaser otherwise (stable during a friendly pass).
    */
   offBall: {
-    minHoldSeconds: 0.6,
+    minHoldSeconds: 1.0,
     /** Switching back to the player control just left needs this long on the new one (no A-B-A flicker). */
-    returnHoldSeconds: 1.5,
+    returnHoldSeconds: 2.0,
     /** A challenger must reach the ball this much sooner than the current player before automation switches. */
-    advantageSeconds: 0.35,
+    advantageSeconds: 0.5,
+    /** Extra retention threshold on loose balls so the current chaser stays selected while competitive. */
+    looseBallAdvantageSeconds: 0.65,
     /** Velocity look-ahead when estimating time to the ball (a player already running at it arrives sooner). */
-    velocityLookSeconds: 0.3,
+    velocityLookSeconds: 0.35,
     /** Extra seconds for a player on the wrong (attacking) side of the ball, who must run around it. */
-    behindPenaltySeconds: 0.35,
-    /** After a SWITCH press, automation leaves the pick alone this long (unless the player becomes unavailable). */
-    manualHoldSeconds: 1.2,
+    behindPenaltySeconds: 0.45,
+    /** Bonus for a defender already positioned goal-side of the ball. */
+    goalSideBonusSeconds: 0.2,
+    /** Penalty for a defender currently off-balance / recovering after being beaten. */
+    recoveryPenaltySeconds: 0.45,
+    /** Bonus for a switch candidate aligned with the user's joystick direction. */
+    stickAlignmentBonusSeconds: 0.25,
+    /** Distance beyond which a manually selected defender is considered irrelevant if another teammate is much closer. */
+    irrelevantDistanceYards: 35,
+    /** After a SWITCH press, automation leaves the pick alone this long (unless unavailable or irrelevant). */
+    manualHoldSeconds: 1.8,
     /** A home ground pass hands control to its intended receiver at release, so the first touch can be steered. */
     passHandoff: true,
     /** Stick change (vector distance, 0..2) after a handoff that counts as fresh steering of the receiver. */

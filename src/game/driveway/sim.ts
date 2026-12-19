@@ -530,7 +530,8 @@ export class DrivewaySim {
     for (const o of this.objects) {
       if (o.state !== 'live' || o.cat !== 'solid' || o.scored) continue;
       const inLane = o.x >= P.minX - o.r - P.radius && o.x <= P.maxX + o.r + P.radius;
-      if (inLane && o.y - o.r <= P.maxY + P.radius) o.threatened = true;
+      const nearPlayer = Math.abs(o.x - p.x) <= o.r + P.radius + 1.8;
+      if (inLane && nearPlayer && o.y - o.r <= P.maxY + 10 && o.y + o.r >= p.y - P.radius) o.threatened = true;
       if (o.threatened && !o.touched && o.y + o.r < p.y - P.radius) {
         o.scored = true;
         this.stats.dodges += 1;

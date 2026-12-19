@@ -137,6 +137,29 @@ export class StoryStore {
     });
   }
 
+  /** Read-only check: true when a resumable or recoverable Season One story save exists for `careerId`. */
+  hasValidSave(careerId: string): Promise<boolean> {
+    const valid = (raw: unknown): boolean => {
+      if (raw === undefined) return false;
+      if (isRetired(raw)) return true;
+      const p = parseStoryState(raw);
+      return p.ok || p.error === UNMAPPABLE;
+    };
+    if (!this.db) return Promise.resolve(valid(this.memory.get(careerId)));
+    return new Promise((resolve) => {
+      try {
+        const tx = this.db!.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).get(careerId);
+        req.onsuccess = () => resolve(valid(req.result));
+        req.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
   /** Loads the career's story, creating it once (insert-if-absent) inside one transaction. */
   begin(careerId: string): Promise<{ ok: true; state: StoryState } | { ok: false; error: string }> {
     type R = { ok: true; state: StoryState } | { ok: false; error: string };

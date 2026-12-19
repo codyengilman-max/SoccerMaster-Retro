@@ -98,13 +98,17 @@ describe('sprites v2 roster', () => {
   it('dresses the created player in their own sheet and keepers in keeper poses', () => {
     for (const look of ['boy', 'girl'] as const) for (const kit of ['match', 'training'] as const) {
       const home = sideLooks('home', { slot: 7, look }, { club: 'batavia', kit });
-      expect(home[7]!.set).toBe(`${look}-${kit}`);
-      // Batavia's nine appearances are drawn in Animated Rosters v2 and used in match kit; training keeps the v2 training sheet and the match sheet's keeper.
-      expect(home[0]).toMatchObject({ set: kit === 'match' ? 'appr-fc_batavia_09' : 'club-batavia-match', keeper: true });
-      expect(home.every((l, i) => i === 0 || i === 7 || (l.set === (kit === 'match' ? `appr-fc_batavia_0${i}` : clubSet('batavia', kit)) && !l.keeper))).toBe(true);
+      // Match kit uses Cast 03 sheets; training keeps the v2 training sheet and the match sheet's keeper.
+      expect(home[7]!.set).toBe(kit === 'match' ? `fcb03-${look}` : `${look}-${kit}`);
+      expect(home[0]).toMatchObject({ set: kit === 'match' ? 'fcb03-keeper' : 'club-batavia-match', keeper: true });
+      if (kit === 'training') {
+        expect(home.every((l, i) => i === 0 || i === 7 || (l.set === clubSet('batavia', kit) && !l.keeper))).toBe(true);
+      } else {
+        expect(home.every((l, i) => i === 0 || (typeof l.set === 'string' && l.set.startsWith('fcb03-') && !l.keeper))).toBe(true);
+      }
     }
     const away = sideLooks('away', null, { club: 'next_horizon' });
-    expect(away.every((l) => l.set === 'club-next_horizon')).toBe(true);
+    expect(away.every((l) => typeof l.set === 'string' && l.set.startsWith('nh03-'))).toBe(true);
     expect(away.filter((l) => l.keeper)).toHaveLength(1);
     // Without a dress the drawn sprites are unchanged.
     expect(sideLooks('away').every((l) => l.set === undefined)).toBe(true);

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { fixtureForWeek, newLeague, parseLeague, recordPlayed, simulateThrough } from '../game/league/league';
-import { homeBoard, homeLearningDetail, homeTasks, weekAssignments, weekCompetition, jungleResult, schoolRewardDetail, trainingLogDetail } from '../game/story/facts';
+import { hasBlakeTransferred, homeBoard, homeLearningDetail, homeTasks, weekAssignments, weekCompetition, jungleResult, schoolRewardDetail, trainingLogDetail } from '../game/story/facts';
 import type { CompetitorId } from '../game/jungle/sim';
 import { crossbarRules, decisionDetail, sceneById, trainingDetail } from '../game/story/content';
 import { seasonWeek, type TournamentId } from '../game/season/calendar';
@@ -34,6 +34,7 @@ import type { GameplayScene, InspectableScene, SceneLayoutReport } from './inspe
 import { SceneKeys } from './keys';
 import { Button } from './ui/Button';
 import { SPEAKER_ROLE } from '../render/art/catalog';
+import { weekOfSceneId } from '../render/art/story06';
 import { StoryArt } from './storyArt';
 
 /** The career save has one slot ('main'); the story is keyed to it. */
@@ -432,7 +433,7 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
       await this.store.putRecord(kickoffKey(run), kickoffFor(rk, wk, kind === 'league_match' ? 'league' : 'tournament', opp.opponent));
     }
     this.navigating = true;
-    if (MATCH_ADAPTERS.includes(kind)) this.scene.start(SceneKeys.Formation, { career: true, returnTo: 'story', resultKey: run, ...opp });
+    if (MATCH_ADAPTERS.includes(kind)) this.scene.start(SceneKeys.Formation, { career: true, returnTo: 'story', resultKey: run, blakeTransferred: hasBlakeTransferred(this.state), ...opp });
     // Team Training starts the week's session directly; it returns straight to the story.
     else if (kind === 'team_training') this.scene.start(SceneKeys.Weekly, { returnTo: 'story' });
     // Home Training no longer lists setup, focus or sessions, so those handoffs open their screen directly.
@@ -1051,9 +1052,12 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
     } else if (this.mode === 'crossbar' && this.contest) {
       const c = this.contest;
       const slot = nextSlot(c);
-      const main = c.attempts.filter((a) => a.round === 'main' && a.participant === 'player').length;
-      const turn = slot?.round === 'warmup' ? 'Warm-up (does not count)' : slot?.round === 'sudden' ? 'Sudden death' : `Shot ${Math.min(3, main + 1)} of 3`;
-      body = `${this.name()} ${points(c, 'player')} · ${this.opponent()} ${points(c, 'blake')} · ${turn}`;
+      const pMain = c.attempts.filter((a) => a.round === 'main' && a.participant === 'player' && a.state === 'resolved');
+      const oMain = c.attempts.filter((a) => a.round === 'main' && a.participant === 'blake' && a.state === 'resolved');
+      const dots = (list: typeof pMain) => [0, 1, 2].map((i) => (i < list.length ? (list[i]!.scored ? '★' : '●') : '○')).join('');
+      const roundNum = Math.min(3, (slot?.participant === 'blake' ? oMain.length : pMain.length) + 1);
+      const turn = slot?.round === 'warmup' ? 'Warm-up (does not count)' : slot?.round === 'sudden' ? 'Sudden death' : `Round ${roundNum} of 3`;
+      body = `${this.name()} ${points(c, 'player')} [${dots(pMain)}] · ${this.opponent()} ${points(c, 'blake')} [${dots(oMain)}] · ${turn}`;
       const last = this.lastShot;
       const said = last ? `${last.who === 'blake' ? `${this.opponent()}: ` : ''}${OUTCOME_WORD[last.outcome]} ${pointWord(last.scored, last.warmup)}` : '';
       hint = this.anim ? '…' : slot?.participant === 'player' ? `${said ? `${said} ` : ''}Your kick: press, pull back, let go.` : slot ? `${said ? `${said} ` : ''}${this.opponent()} is shooting…` : said || 'Done.';
@@ -1348,8 +1352,13 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
     const art = this.art!;
     const xbar = this.mode === 'crossbar';
     this.xview = xbar ? crossbarView({ x: 0, y: 58, width, height: Math.max(80, stageH - 64) }, { x: 0, y: 0, width, height: stageH }) : null;
+    const storyOverall = this.save?.player ? overallOf(this.save.player.attributes) : 0;
+    const storyTransferred = hasBlakeTransferred(this.state);
+    const storySceneId = this.mode === 'story' || this.mode === 'crossbar' ? (this.state?.sceneId ?? null) : null;
+    const storyWeek = weekOfSceneId(storySceneId);
+    const feedCaption = this.mode === 'story' && n?.type === 'line' ? n.text : 'FC Batavia U11 — Season 1';
     art.update({
-      sceneId: this.mode === 'story' || this.mode === 'crossbar' ? (this.state?.sceneId ?? null) : null,
+      sceneId: storySceneId,
       appearance: this.gender,
       speaker: this.mode === 'story' && n?.type === 'line' ? n.speaker : null,
       nodeId: this.mode === 'story' ? (n?.id ?? null) : null,
@@ -1361,6 +1370,14 @@ export class StoryScene extends Phaser.Scene implements InspectableScene, Gamepl
       panelY: this.panel.y,
       backgroundOverride: xbar ? 'crossbar-schoolyard' : this.mode === 'story' && n?.type === 'activity_handoff' && n.adapter === 'standings' ? 'league-standings' : null,
       backdropPlacement: this.xview?.backdrop ?? null,
+      week: storyWeek,
+      overall: storyOverall,
+      transferred: storyTransferred || this.state?.sceneId === 'S1_W08_B',
+      feedInfo: {
+        club: 'FC Batavia U11',
+        caption: feedCaption,
+        rank: this.seasonPanel ? this.seasonPanel.split('\n')[1] ?? null : null,
+      },
     });
     if (art.hasBackdrop) {
       // Supplied Graphics v1 backdrop is on screen; the code-drawn one is only the fallback.

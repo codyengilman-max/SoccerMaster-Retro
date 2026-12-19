@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { VenueId } from '../game/venue';
+import { isCast03Enabled } from './art/cast03Flag';
 import { depthScaleAt, toScreen, type PitchLayout } from './layout';
 import { SidelineReactions, type ReactionEvent, type SidelineActor } from './venueReactions';
 
@@ -11,7 +12,14 @@ const DATA = import.meta.glob('../assets/art/venues/**/*.json', { eager: true, i
 
 interface PropPlacement { readonly id: string; readonly x: number; readonly y: number; readonly widthYd: number }
 interface ActorPlacement { readonly id: string; readonly character: string; readonly x: number; readonly y: number; readonly team: 'home' | 'away'; readonly seated?: boolean }
-interface VenueLayoutData { readonly id: VenueId; readonly name: string; readonly palette: Readonly<Record<string, string>>; readonly pitchYards: readonly [number, number]; readonly props: readonly PropPlacement[]; readonly actors: readonly ActorPlacement[] }
+interface VenuePaletteData {
+  readonly desert?: string;
+  readonly path?: string;
+  readonly runoff?: string;
+  readonly bands?: readonly [string, string];
+  readonly accent?: string;
+}
+interface VenueLayoutData { readonly id: VenueId; readonly name: string; readonly palette: VenuePaletteData; readonly pitchYards: readonly [number, number]; readonly props: readonly PropPlacement[]; readonly actors: readonly ActorPlacement[] }
 interface PropMeta { readonly anchorPx: readonly [number, number]; readonly size: readonly [number, number] }
 interface ClipSpec { readonly anchorPx: readonly [number, number]; readonly cell: readonly [number, number]; readonly neutralBodyHeight: number; readonly clips: Record<string, { frames: string[]; frameRate: number; repeat: number }> }
 
@@ -24,8 +32,46 @@ const MESH_NX = 20;
 const MESH_NY = 14;
 
 export const venueGrassUrl = (id: VenueId): string | undefined => IMAGES[`${ROOT}${id}/grass.webp`];
+export const venueIntroUrl = (id: VenueId): string | undefined => IMAGES[`${ROOT}${id}/intro.webp`];
 export const venuePropUrl = (id: VenueId, prop: string): string | undefined => IMAGES[`${ROOT}${id}/${prop}.png`];
 export const venueCharacterUrl = (character: string): string | undefined => IMAGES[`${ROOT}characters/${character}.webp`];
+
+const hexOf = (v: string | undefined, fallback: number): number => (v ? Number.parseInt(v.replace('#', ''), 16) : fallback);
+
+/**
+ * Venues05 projected palette ground pass (Venues05/runtime/ground.mjs).
+ * Draws opaque ground polygons in order using the match's own `toScreen` projection so chalk and goals sit cleanly on top.
+ */
+export function drawVenueGround(g: Phaser.GameObjects.Graphics, layout: VenueLayoutData, L: PitchLayout): void {
+  const p = layout.palette;
+  const desert = hexOf(p.desert, 0xc6a678);
+  const path = hexOf(p.path, 0xb89668);
+  const runoff = hexOf(p.runoff, 0x5e883e);
+  const bands: readonly [number, number] = [
+    hexOf(p.bands?.[0], 0x5a9e3b),
+    hexOf(p.bands?.[1], 0x4f8e33),
+  ];
+  const accent = hexOf(p.accent, 0xe8e0cc);
+  const rect = (color: number, x: number, y: number, w: number, h: number): void => {
+    g.fillStyle(color, 1);
+    g.fillPoints(
+      [
+        toScreen(L, { x, y }),
+        toScreen(L, { x: x + w, y }),
+        toScreen(L, { x: x + w, y: y + h }),
+        toScreen(L, { x, y: y + h }),
+      ],
+      true,
+    );
+  };
+  rect(desert, -4, -10, 83, 70);
+  rect(path, -3, -6.6, 81, 63.2);
+  rect(runoff, -3, -4, 81, 58);
+  for (let i = 0; i < 15; i++) rect(bands[i % 2]!, 5 * i, 0, 5, 50);
+  for (const y of [-4.25, 54.12]) {
+    for (let x = 1; x < 75; x += 2) rect(accent, x, y, 1.5, 0.13);
+  }
+}
 
 /** Ground grid over the pitch, projected with the match's own layout (package buildGroundMesh). */
 export function groundMesh(L: PitchLayout, length: number, width: number, nx = MESH_NX, ny = MESH_NY): { xy: number[]; uv: number[]; idx: number[] } {
@@ -48,7 +94,15 @@ export function groundMesh(L: PitchLayout, length: number, width: number, nx = M
 }
 
 type PropView = { readonly p: PropPlacement; readonly meta: PropMeta; readonly key: string; img?: Phaser.GameObjects.Image };
-type ActorView = SidelineActor & { readonly p: ActorPlacement; readonly key: string; readonly spec: ClipSpec; spr?: Phaser.GameObjects.Sprite };
+type ActorView = SidelineActor & {
+  readonly p: ActorPlacement;
+  readonly key: string;
+  readonly spec: ClipSpec;
+  spr?: Phaser.GameObjects.Sprite;
+  smr13Key?: 'smr13:nearMiss' | 'smr13:decision';
+  smr13Start?: number;
+  smr13Until?: number;
+};
 
 /** One venue's grass material, world-anchored props and sideline people for a regular match (WebGL; flat grass otherwise). */
 export class VenueLayer {
@@ -67,8 +121,11 @@ export class VenueLayer {
     this.layout = layout;
     this.grassKey = `venue-${id}-grass`;
     const load = scene.load;
-    const grass = venueGrassUrl(id);
-    if (grass && !scene.textures.exists(this.grassKey)) load.image(this.grassKey, grass);
+    // Venues05 DEVIN.md: legacy grass mesh stays off for the palette ground pass; ?cast03=0 restores legacy grass.
+    if (!isCast03Enabled()) {
+      const grass = venueGrassUrl(id);
+      if (grass && !scene.textures.exists(this.grassKey)) load.image(this.grassKey, grass);
+    }
     for (const p of layout.props) {
       const meta = DATA[`${ROOT}${id}/${p.id}.json`] as PropMeta | undefined;
       const url = venuePropUrl(id, p.id);
@@ -105,7 +162,7 @@ export class VenueLayer {
 
   private ensureObjects(): void {
     const s = this.scene;
-    if (!this.mesh && s.textures.exists(this.grassKey) && s.sys.renderer.type === Phaser.WEBGL) {
+    if (!isCast03Enabled() && !this.mesh && s.textures.exists(this.grassKey) && s.sys.renderer.type === Phaser.WEBGL) {
       this.mesh = s.add.mesh(0, 0, this.grassKey).setDepth(0.5).setName('venue-grass');
       this.mesh.hideCCW = false;
       this.mesh.ignoreDirtyCache = true;
@@ -132,6 +189,16 @@ export class VenueLayer {
   get palette(): { runoff: number; desert: number } {
     const c = (v: string | undefined, d: number): number => (v ? Number.parseInt(v.replace('#', ''), 16) : d);
     return { runoff: c(this.layout.palette.runoff, 0x5e883e), desert: c(this.layout.palette.desert, 0xc6a678) };
+  }
+
+  /** True when the Venues05 palette ground pass is active (legacy grass mesh off). */
+  get paletteGround(): boolean {
+    return isCast03Enabled();
+  }
+
+  /** Draw the Venues05 projected ground polygons directly onto the field graphics layer. */
+  drawGround(g: Phaser.GameObjects.Graphics, L: PitchLayout): void {
+    drawVenueGround(g, this.layout, L);
   }
 
   /** True once the grass material is drawn (the scene then tints its stripes instead of painting them). */
@@ -179,6 +246,19 @@ export class VenueLayer {
       const k = depthScaleAt(L, sp.y);
       const h = bodyH * ADULT_HEIGHT * k;
       const vis = onScreen(sp.x, sp.y, h);
+      if (a.smr13Key && a.smr13Until && a.smr13Start !== undefined) {
+        if (this.clock < a.smr13Until && this.scene.textures.exists(a.smr13Key)) {
+          const fr = Math.min(8, Math.max(0, Math.floor(((this.clock - a.smr13Start) / 1000) * 7)));
+          if (a.spr.anims.isPlaying) a.spr.anims.stop();
+          a.spr.setTexture(a.smr13Key, fr).setOrigin(0.5, 0.9375).setScale(h / 100).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setVisible(vis);
+          continue;
+        }
+        delete a.smr13Key;
+        delete a.smr13Start;
+        delete a.smr13Until;
+        a.spr.setTexture(a.key, a.spec.clips[this.idleOf(a)]?.frames[0]).setOrigin(a.spec.anchorPx[0] / a.spec.cell[0], a.spec.anchorPx[1] / a.spec.cell[1]);
+        if (this.scene.anims.exists(this.animKey(a, this.idleOf(a)))) a.spr.play(this.animKey(a, this.idleOf(a)));
+      }
       a.spr.setScale(h / a.spec.neutralBodyHeight).setPosition(sp.x, sp.y).setDepth(100 + sp.y).setVisible(vis);
       if (!vis && a.spr.anims.isPlaying) a.spr.anims.pause();
       else if (vis && a.spr.anims.isPaused) a.spr.anims.resume();
@@ -203,10 +283,31 @@ export class VenueLayer {
     this.reactions.onEvent(event, this.actors, this.clock);
   }
 
+  /** Temporarily replace one seated parent with SMR13 nearMiss without duplicating people or chairs. */
+  reactNearMiss(): void {
+    if (!this.scene.textures.exists('smr13:nearMiss')) return;
+    const seated = this.actors.find((a) => a.seated && a.spr && !a.smr13Until);
+    if (!seated) return;
+    seated.smr13Key = 'smr13:nearMiss';
+    seated.smr13Start = this.clock;
+    seated.smr13Until = this.clock + (9 / 7) * 1000;
+  }
+
+  /** Temporarily replace Coach Code with SMR13 decision protest on foul/offside without duplicating Coach Code. */
+  reactDecision(): void {
+    if (!this.scene.textures.exists('smr13:decision')) return;
+    const coach = this.actors.find((a) => a.p.character === 'coach_code' && a.spr && !a.smr13Until);
+    if (!coach) return;
+    coach.smr13Key = 'smr13:decision';
+    coach.smr13Start = this.clock;
+    coach.smr13Until = this.clock + (9 / 7) * 1000;
+  }
+
   /** Test and diagnostics view. */
   snapshot(): {
     id: VenueId;
     grass: boolean;
+    paletteGround: boolean;
     grassFaces: number;
     props: number;
     actors: number;
@@ -219,6 +320,7 @@ export class VenueLayer {
     return {
       id: this.id,
       grass: !!this.mesh,
+      paletteGround: this.paletteGround,
       grassFaces: this.mesh?.totalRendered ?? 0,
       headTop: heads.length ? Math.min(...heads) : null,
       props: this.props.filter((v) => v.img?.visible).length,

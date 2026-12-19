@@ -325,7 +325,7 @@ export class DrivewayScene extends Phaser.Scene implements InspectableScene, Gam
     if (sim.ball.state === 'held' && this.textures.exists(jungle4Key('jungle4-ball'))) {
       this.ballImg.setTexture(jungle4Key('jungle4-ball'), ballFrame(sim.player.x * 3 + sim.player.y * 3)).setDisplaySize(br * 2, br * 2).setPosition(bp.x, bp.y - br).setVisible(true).setDepth(this.playerImg.depth + 1);
     } else this.ballImg.setVisible(false);
-    if (sim.ball.state === 'recovering') {
+    if (sim.ball.state === 'recovering' && sim.projectiles.length === 0) {
       const k = Math.max(0, sim.ball.recoverAt - sim.t) / DRIVEWAY.shot.recoverySeconds;
       const rp = v.proj(sim.ball.x + DRIVEWAY.shot.rollInFrom * k, sim.ball.y);
       this.ballSprite(this.rollImgs, 0, rp.x, rp.y, br, k * 12);

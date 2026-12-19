@@ -72,9 +72,8 @@ test('Season One cutscenes: departure plate and aquarium for the chosen girl, sp
   const errors = trackConsoleErrors(page);
   await toDeparture(page, modeFor(info));
   const depart = await story(page, (x) => x.art?.backgroundShown === true, 'departure art loaded');
-  expect(depart.art!.background).toBe('departure-girl');
-  // Mom speaks at the departure, but the car painting already shows her and the player: no second portrait of either.
-  expect(depart.art!.embedded).toEqual(['caregiver', 'player']);
+  // Story06 full still replaces the older departure plate and suppresses all pop-up portraits while visible.
+  expect(depart.art!.background).toBe('girl/departure.webp');
   expect(depart.art!.castInBackdrop).toBe(true);
   expect(depart.art!.cast).toEqual([]);
   const s = await advanceTo(page, modeFor(info), (x) => x.scene === 'S1_PRO_ROOM' && x.type === 'line', 'aquarium line');
@@ -104,6 +103,7 @@ test.describe('reduced motion', () => {
     const keys = (await diagnostics(page)).textureKeys as readonly string[];
     // Only the start screen's own illustration may be resident once the story has shut down.
     expect(keys.filter((k) => k.startsWith('art-v1:'))).toEqual(keys.includes('art-v1:home-screen') ? ['art-v1:home-screen'] : []);
+    expect(keys.filter((k) => k.startsWith('story06:'))).toEqual([]);
   });
 });
 
@@ -186,10 +186,16 @@ test('Mom: standing casual portrait, face per line, over an empty backdrop, clea
   const car = await stage(page, 'S1_PRO_DEPART', 'v2n20');
   expect(car.art!.cast).toEqual([]);
   expect(((await diagnostics(page)).textureKeys as readonly string[]).includes('art-v1:mom-neutral')).toBe(false);
-  // Week 2 home (owner rewrite): Mom appears only while she speaks, and only once.
+  // Week 2, 4, 9 home scenes: MomOutfits overlays (weekend, blazer, sideline) appear only once while she speaks.
   await stage(page, 'S1_W02_H', 'v3n4');
   await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'home loaded');
-  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom3-casual-confident']);
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom weekend shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-weekend']);
+  await stage(page, 'S1_W04_H', 'v3n4');
+  await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'blazer loaded');
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom blazer shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-blazer']);
+  await stage(page, 'S1_W09_H', 'v3n5');
+  await story(page, (x) => x.art!.backgroundShown && x.art!.cast.every((c) => c.state === 'shown'), 'sideline loaded');
+  expect(shown(await story(page, (x) => x.art!.cast.some((c) => c.visible), 'mom sideline shown')).filter((r) => r.startsWith('caregiver:'))).toEqual(['caregiver:mom-outfit:mom-sideline']);
   expect(errors).toEqual([]);
 });
 
