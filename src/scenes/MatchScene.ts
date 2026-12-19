@@ -2327,8 +2327,8 @@ export class MatchScene extends Phaser.Scene implements InspectableScene {
     this.scoreText.setFontSize(compact ? 13 : 15).setPosition(portrait ? width - EDGE - (width - EDGE * 2 - bw * 2 - 6) / 2 + 0 : width / 2, y1);
     if (portrait) this.scoreText.setOrigin(1, 0.5).setPosition(width - EDGE, y1);
     else this.scoreText.setOrigin(0.5, 0.5);
-    // Team Training: the objective wraps in the space right of Back/Pause, never under them.
-    this.scoreText.setWordWrapWidth(this.team ? (portrait ? Math.max(120, width - EDGE * 3 - bw * 2) : Math.max(160, width - EDGE * 4 - bw * 4)) : 10_000, true);
+    // Wrap score/objective text in the space right of Back/Pause (portrait) or between controls (landscape), never under them.
+    this.scoreText.setWordWrapWidth(portrait ? Math.max(110, width - EDGE * 3 - bw * 2 - 6) : Math.max(160, width - EDGE * 4 - bw * 4), true);
     const help = portrait ? HELP_PAD.replaceAll('  |  ', '\n') : HELP_PAD;
     // Landscape keeps the tip line clear of the bottom-right minimap.
     const mmLeft = orientationOf({ width, height }) === 'portrait' ? width : this.minimapRect().x;
